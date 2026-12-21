@@ -1,0 +1,773 @@
+[
+  {
+    "exp_id": "R3_R3_exp03a_k2_best",
+    "label": "R3_exp03a_k2_best",
+    "latency_ms": 7.54,
+    "track_a": {
+      "pos_total": 236,
+      "unk_total": 78,
+      "top1_hits": 214,
+      "top5_hits": 227,
+      "top1_acc": 90.68,
+      "top5_recall": 96.19,
+      "auroc": 0.9191,
+      "fpr_at_tpr95": 55.13,
+      "tau_at_tpr95": 0.2793,
+      "tpr_at_fpr_lt2": 70.34,
+      "tau_lt2": 0.4181,
+      "max_unk_sim": 0.548,
+      "group_stats": {
+        "lookalike": {
+          "total": 97,
+          "top1": 84,
+          "top5": 92,
+          "top1_acc": 86.6,
+          "top5_recall": 94.85,
+          "mean_gt_sim": 0.4865
+        },
+        "cross_era": {
+          "total": 65,
+          "top1": 63,
+          "top5": 65,
+          "top1_acc": 96.92,
+          "top5_recall": 100.0,
+          "mean_gt_sim": 0.5151
+        },
+        "low_shot": {
+          "total": 33,
+          "top1": 31,
+          "top5": 31,
+          "top1_acc": 93.94,
+          "top5_recall": 93.94,
+          "mean_gt_sim": 0.4453
+        },
+        "hard_video": {
+          "total": 41,
+          "top1": 36,
+          "top5": 39,
+          "top1_acc": 87.8,
+          "top5_recall": 95.12,
+          "mean_gt_sim": 0.4695
+        }
+      },
+      "tag_stats": {
+        "blur_hard": {
+          "total": 67,
+          "top1": 59,
+          "top5": 65
+        },
+        "side_face": {
+          "total": 154,
+          "top1": 138,
+          "top5": 149
+        },
+        "tilt_pitch": {
+          "total": 97,
+          "top1": 83,
+          "top5": 90
+        },
+        "small_face": {
+          "total": 144,
+          "top1": 128,
+          "top5": 138
+        },
+        "blur_mid": {
+          "total": 59,
+          "top1": 53,
+          "top5": 56
+        },
+        "low_det": {
+          "total": 86,
+          "top1": 77,
+          "top5": 83
+        },
+        "sharp": {
+          "total": 110,
+          "top1": 102,
+          "top5": 106
+        }
+      },
+      "confusion_pairs": [
+        [
+          [
+            "067_天使もえ",
+            "476_流川夕"
+          ],
+          2
+        ],
+        [
+          [
+            "207_巴ひかり",
+            "368_鈴音まゆ"
+          ],
+          1
+        ],
+        [
+          [
+            "067_天使もえ",
+            "382_琴石ゆめる"
+          ],
+          1
+        ],
+        [
+          [
+            "247_女神ジュン",
+            "266_凪ひかる"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "228_胡桃さくら"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "129_芦田希空"
+          ],
+          1
+        ],
+        [
+          [
+            "275_伊藤舞雪",
+            "364_中山ふみか"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "073_堀北桃愛"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "406_白峰ミウ"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "502_ひなたまりん"
+          ],
+          1
+        ]
+      ]
+    },
+    "track_b": {
+      "total": 500,
+      "top1_hits": 254,
+      "top5_hits": 333,
+      "top1_acc": 50.8,
+      "top5_recall": 66.6,
+      "anchor_top1_acc": 95.0,
+      "corruption_stats": {
+        "occl_mask": {
+          "total": 100,
+          "top1": 59,
+          "top5": 82,
+          "top1_acc": 59.0,
+          "top5_recall": 82.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -36.0,
+          "broken_from_ok": 37,
+          "mean_gt_sim": 0.3289
+        },
+        "text_wm": {
+          "total": 100,
+          "top1": 72,
+          "top5": 82,
+          "top1_acc": 72.0,
+          "top5_recall": 82.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -23.0,
+          "broken_from_ok": 23,
+          "mean_gt_sim": 0.3476
+        },
+        "mosaic_lowres": {
+          "total": 100,
+          "top1": 19,
+          "top5": 39,
+          "top1_acc": 19.0,
+          "top5_recall": 39.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -76.0,
+          "broken_from_ok": 76,
+          "mean_gt_sim": 0.1712
+        },
+        "video_deg": {
+          "total": 100,
+          "top1": 20,
+          "top5": 35,
+          "top1_acc": 20.0,
+          "top5_recall": 35.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -75.0,
+          "broken_from_ok": 75,
+          "mean_gt_sim": 0.1341
+        },
+        "sns_filter": {
+          "total": 100,
+          "top1": 84,
+          "top5": 95,
+          "top1_acc": 84.0,
+          "top5_recall": 95.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -11.0,
+          "broken_from_ok": 12,
+          "mean_gt_sim": 0.404
+        }
+      },
+      "group_stats": {
+        "cross_era": {
+          "total": 140,
+          "top1": 79,
+          "top5": 105,
+          "top1_acc": 56.43,
+          "top5_recall": 75.0
+        },
+        "hard_video": {
+          "total": 85,
+          "top1": 42,
+          "top5": 53,
+          "top1_acc": 49.41,
+          "top5_recall": 62.35
+        },
+        "lookalike": {
+          "total": 205,
+          "top1": 104,
+          "top5": 135,
+          "top1_acc": 50.73,
+          "top5_recall": 65.85
+        },
+        "low_shot": {
+          "total": 70,
+          "top1": 29,
+          "top5": 40,
+          "top1_acc": 41.43,
+          "top5_recall": 57.14
+        }
+      }
+    }
+  },
+  {
+    "exp_id": "R3_R3_exp03b_k4_best",
+    "label": "R3_exp03b_k4_best",
+    "latency_ms": 8.13,
+    "track_a": {
+      "pos_total": 236,
+      "unk_total": 78,
+      "top1_hits": 217,
+      "top5_hits": 230,
+      "top1_acc": 91.95,
+      "top5_recall": 97.46,
+      "auroc": 0.9163,
+      "fpr_at_tpr95": 56.41,
+      "tau_at_tpr95": 0.2712,
+      "tpr_at_fpr_lt2": 74.15,
+      "tau_lt2": 0.4018,
+      "max_unk_sim": 0.5356,
+      "group_stats": {
+        "lookalike": {
+          "total": 97,
+          "top1": 86,
+          "top5": 93,
+          "top1_acc": 88.66,
+          "top5_recall": 95.88,
+          "mean_gt_sim": 0.4839
+        },
+        "cross_era": {
+          "total": 65,
+          "top1": 63,
+          "top5": 65,
+          "top1_acc": 96.92,
+          "top5_recall": 100.0,
+          "mean_gt_sim": 0.5163
+        },
+        "low_shot": {
+          "total": 33,
+          "top1": 31,
+          "top5": 32,
+          "top1_acc": 93.94,
+          "top5_recall": 96.97,
+          "mean_gt_sim": 0.4455
+        },
+        "hard_video": {
+          "total": 41,
+          "top1": 37,
+          "top5": 40,
+          "top1_acc": 90.24,
+          "top5_recall": 97.56,
+          "mean_gt_sim": 0.4685
+        }
+      },
+      "tag_stats": {
+        "blur_hard": {
+          "total": 67,
+          "top1": 61,
+          "top5": 66
+        },
+        "side_face": {
+          "total": 154,
+          "top1": 140,
+          "top5": 151
+        },
+        "tilt_pitch": {
+          "total": 97,
+          "top1": 84,
+          "top5": 93
+        },
+        "small_face": {
+          "total": 144,
+          "top1": 131,
+          "top5": 140
+        },
+        "blur_mid": {
+          "total": 59,
+          "top1": 54,
+          "top5": 56
+        },
+        "low_det": {
+          "total": 86,
+          "top1": 79,
+          "top5": 84
+        },
+        "sharp": {
+          "total": 110,
+          "top1": 102,
+          "top5": 108
+        }
+      },
+      "confusion_pairs": [
+        [
+          [
+            "207_巴ひかり",
+            "172_三咲まゆ"
+          ],
+          1
+        ],
+        [
+          [
+            "067_天使もえ",
+            "476_流川夕"
+          ],
+          1
+        ],
+        [
+          [
+            "067_天使もえ",
+            "382_琴石ゆめる"
+          ],
+          1
+        ],
+        [
+          [
+            "247_女神ジュン",
+            "014_林芽依"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "228_胡桃さくら"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "116_あんづ杏"
+          ],
+          1
+        ],
+        [
+          [
+            "275_伊藤舞雪",
+            "364_中山ふみか"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "183_小島みこ"
+          ],
+          1
+        ],
+        [
+          [
+            "191_笹倉彩",
+            "100_深田えいみ"
+          ],
+          1
+        ],
+        [
+          [
+            "119_双葉れぇな",
+            "523_一宮希帆"
+          ],
+          1
+        ]
+      ]
+    },
+    "track_b": {
+      "total": 500,
+      "top1_hits": 256,
+      "top5_hits": 328,
+      "top1_acc": 51.2,
+      "top5_recall": 65.6,
+      "anchor_top1_acc": 95.0,
+      "corruption_stats": {
+        "occl_mask": {
+          "total": 100,
+          "top1": 65,
+          "top5": 82,
+          "top1_acc": 65.0,
+          "top5_recall": 82.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -30.0,
+          "broken_from_ok": 31,
+          "mean_gt_sim": 0.3306
+        },
+        "text_wm": {
+          "total": 100,
+          "top1": 69,
+          "top5": 79,
+          "top1_acc": 69.0,
+          "top5_recall": 79.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -26.0,
+          "broken_from_ok": 26,
+          "mean_gt_sim": 0.346
+        },
+        "mosaic_lowres": {
+          "total": 100,
+          "top1": 21,
+          "top5": 39,
+          "top1_acc": 21.0,
+          "top5_recall": 39.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -74.0,
+          "broken_from_ok": 74,
+          "mean_gt_sim": 0.1687
+        },
+        "video_deg": {
+          "total": 100,
+          "top1": 18,
+          "top5": 32,
+          "top1_acc": 18.0,
+          "top5_recall": 32.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -77.0,
+          "broken_from_ok": 77,
+          "mean_gt_sim": 0.1343
+        },
+        "sns_filter": {
+          "total": 100,
+          "top1": 83,
+          "top5": 96,
+          "top1_acc": 83.0,
+          "top5_recall": 96.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -12.0,
+          "broken_from_ok": 13,
+          "mean_gt_sim": 0.4046
+        }
+      },
+      "group_stats": {
+        "cross_era": {
+          "total": 140,
+          "top1": 80,
+          "top5": 101,
+          "top1_acc": 57.14,
+          "top5_recall": 72.14
+        },
+        "hard_video": {
+          "total": 85,
+          "top1": 45,
+          "top5": 56,
+          "top1_acc": 52.94,
+          "top5_recall": 65.88
+        },
+        "lookalike": {
+          "total": 205,
+          "top1": 105,
+          "top5": 132,
+          "top1_acc": 51.22,
+          "top5_recall": 64.39
+        },
+        "low_shot": {
+          "total": 70,
+          "top1": 26,
+          "top5": 39,
+          "top1_acc": 37.14,
+          "top5_recall": 55.71
+        }
+      }
+    }
+  },
+  {
+    "exp_id": "R3_R3_exp03c_m045_best",
+    "label": "R3_exp03c_m045_best",
+    "latency_ms": 7.88,
+    "track_a": {
+      "pos_total": 236,
+      "unk_total": 78,
+      "top1_hits": 217,
+      "top5_hits": 228,
+      "top1_acc": 91.95,
+      "top5_recall": 96.61,
+      "auroc": 0.9151,
+      "fpr_at_tpr95": 52.56,
+      "tau_at_tpr95": 0.2746,
+      "tpr_at_fpr_lt2": 66.95,
+      "tau_lt2": 0.4354,
+      "max_unk_sim": 0.5042,
+      "group_stats": {
+        "lookalike": {
+          "total": 97,
+          "top1": 85,
+          "top5": 92,
+          "top1_acc": 87.63,
+          "top5_recall": 94.85,
+          "mean_gt_sim": 0.4859
+        },
+        "cross_era": {
+          "total": 65,
+          "top1": 64,
+          "top5": 65,
+          "top1_acc": 98.46,
+          "top5_recall": 100.0,
+          "mean_gt_sim": 0.5202
+        },
+        "low_shot": {
+          "total": 33,
+          "top1": 31,
+          "top5": 32,
+          "top1_acc": 93.94,
+          "top5_recall": 96.97,
+          "mean_gt_sim": 0.4426
+        },
+        "hard_video": {
+          "total": 41,
+          "top1": 37,
+          "top5": 39,
+          "top1_acc": 90.24,
+          "top5_recall": 95.12,
+          "mean_gt_sim": 0.4702
+        }
+      },
+      "tag_stats": {
+        "blur_hard": {
+          "total": 67,
+          "top1": 62,
+          "top5": 65
+        },
+        "side_face": {
+          "total": 154,
+          "top1": 140,
+          "top5": 150
+        },
+        "tilt_pitch": {
+          "total": 97,
+          "top1": 84,
+          "top5": 91
+        },
+        "small_face": {
+          "total": 144,
+          "top1": 130,
+          "top5": 139
+        },
+        "blur_mid": {
+          "total": 59,
+          "top1": 53,
+          "top5": 56
+        },
+        "low_det": {
+          "total": 86,
+          "top1": 79,
+          "top5": 83
+        },
+        "sharp": {
+          "total": 110,
+          "top1": 102,
+          "top5": 107
+        }
+      },
+      "confusion_pairs": [
+        [
+          [
+            "067_天使もえ",
+            "476_流川夕"
+          ],
+          1
+        ],
+        [
+          [
+            "067_天使もえ",
+            "382_琴石ゆめる"
+          ],
+          1
+        ],
+        [
+          [
+            "247_女神ジュン",
+            "266_凪ひかる"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "228_胡桃さくら"
+          ],
+          1
+        ],
+        [
+          [
+            "425_佐久良咲希",
+            "129_芦田希空"
+          ],
+          1
+        ],
+        [
+          [
+            "275_伊藤舞雪",
+            "364_中山ふみか"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "073_堀北桃愛"
+          ],
+          1
+        ],
+        [
+          [
+            "139_天馬ゆい",
+            "406_白峰ミウ"
+          ],
+          1
+        ],
+        [
+          [
+            "158_辻みいな",
+            "437_蒼井なぎさ"
+          ],
+          1
+        ],
+        [
+          [
+            "191_笹倉彩",
+            "100_深田えいみ"
+          ],
+          1
+        ]
+      ]
+    },
+    "track_b": {
+      "total": 500,
+      "top1_hits": 253,
+      "top5_hits": 329,
+      "top1_acc": 50.6,
+      "top5_recall": 65.8,
+      "anchor_top1_acc": 95.0,
+      "corruption_stats": {
+        "occl_mask": {
+          "total": 100,
+          "top1": 64,
+          "top5": 82,
+          "top1_acc": 64.0,
+          "top5_recall": 82.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -31.0,
+          "broken_from_ok": 32,
+          "mean_gt_sim": 0.3305
+        },
+        "text_wm": {
+          "total": 100,
+          "top1": 68,
+          "top5": 81,
+          "top1_acc": 68.0,
+          "top5_recall": 81.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -27.0,
+          "broken_from_ok": 27,
+          "mean_gt_sim": 0.3502
+        },
+        "mosaic_lowres": {
+          "total": 100,
+          "top1": 19,
+          "top5": 39,
+          "top1_acc": 19.0,
+          "top5_recall": 39.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -76.0,
+          "broken_from_ok": 76,
+          "mean_gt_sim": 0.1673
+        },
+        "video_deg": {
+          "total": 100,
+          "top1": 20,
+          "top5": 32,
+          "top1_acc": 20.0,
+          "top5_recall": 32.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -75.0,
+          "broken_from_ok": 75,
+          "mean_gt_sim": 0.131
+        },
+        "sns_filter": {
+          "total": 100,
+          "top1": 82,
+          "top5": 95,
+          "top1_acc": 82.0,
+          "top5_recall": 95.0,
+          "anchor_top1_acc": 95.0,
+          "delta_top1_vs_anchor": -13.0,
+          "broken_from_ok": 14,
+          "mean_gt_sim": 0.4026
+        }
+      },
+      "group_stats": {
+        "cross_era": {
+          "total": 140,
+          "top1": 80,
+          "top5": 101,
+          "top1_acc": 57.14,
+          "top5_recall": 72.14
+        },
+        "hard_video": {
+          "total": 85,
+          "top1": 45,
+          "top5": 53,
+          "top1_acc": 52.94,
+          "top5_recall": 62.35
+        },
+        "lookalike": {
+          "total": 205,
+          "top1": 102,
+          "top5": 133,
+          "top1_acc": 49.76,
+          "top5_recall": 64.88
+        },
+        "low_shot": {
+          "total": 70,
+          "top1": 26,
+          "top5": 42,
+          "top1_acc": 37.14,
+          "top5_recall": 60.0
+        }
+      }
+    }
+  }
+]

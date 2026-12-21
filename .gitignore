@@ -1,0 +1,117 @@
+# ==============================================================================
+# Kagami4Actress — 开源仓库 .gitignore 规则
+# 策略：
+#   ✅ 开源：源码、训练配置 (configs/exp_*.yaml)、Colab Notebook、训练日志/指标/
+#            history JSON、结果分析 JSON/CSV、README/LICENSE
+#   ❌ 排除：数据集与原图、特征缓存、个人私有文档、第三方预训练底模、
+#            超过 GitHub 100 MB 硬限制的二进制权重（建议通过 Releases / HF Hub 分发）
+# ==============================================================================
+
+# ---------- Python 环境与缓存 ----------
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ---------- PyInstaller / Nuitka 打包产物（轻量 Kagami4Actress.exe 直接随库发布） ----------
+build/
+dist/
+*.spec
+
+# ---------- 私人本地文档与规则（绝不误推到公开仓库） ----------
+AGENTS.md
+GEMINI.md
+衣柜与幻化图鉴.md
+书签女优人名整理.md
+会话记忆同步包（含完整逐轮复盘）.md
+Project FaceLens 终极完全体作战计划.md
+
+# ---------- 训练集、考卷、候选图与本地媒体（严格不开源） ----------
+data/raw_faces_clean/
+data/raw_faces_candidates/
+data/val_hell_test/
+data/val_hell_test_track_b/
+data/val_hell_test_v1_archive/
+data/val_v2_candidates/
+data/hell_candidates/
+data/packages/
+data/roster.csv
+data/local_video_map.csv
+
+# 向量底库默认忽略（含人名映射；如需一并开源请按需取消下面两行注释）
+#data/index/*.faiss
+#data/index/gallery_meta.json
+
+# 含本机路径或私有工作区引用的配置（仓库内保留无隐私的 configs/project.example.yaml）
+configs/project.yaml
+configs/roadmap.json
+configs/r5_patch_targets.json
+configs/val_v2_targets.json
+
+# ---------- 媒体与压缩包兜底 ----------
+*.tar
+*.tar.gz
+*.zip
+*.7z
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.wmv
+*.ts
+*.m3u8
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.bmp
+
+# ---------- 第三方上游预训练底模（各有原协议，请从官方渠道下载） ----------
+models/adaface_ir101_webface12m/
+models/insightface/
+
+# ---------- 自训中间/最终模型权重（开源，但单文件 > 100 MB） ----------
+# 说明：
+#   - 单个 .pt 约 249 MB（13 份共 ~3.24 GB）、单个 FP16 .onnx 约 124 MB（3 份共 ~373 MB）
+#   - 超过 GitHub 单文件 100 MB 硬限制，直接 git push 会被拒绝 (GH001)
+#   - 推荐做法：权重上传至 GitHub Releases（单文件上限 2 GB）或 Hugging Face Hub，
+#     并在 README.md 中附下载链接；仓库内保留 *_history.json 训练曲线供直接查看。
+#   - 若已购买 Git LFS 流量包并想用 LFS 托管，请先配置 `git lfs track` 并取消下方权重行注释。
+models/finetuned/*.pt
+models/onnx/*.onnx
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.index
+weights/
+checkpoints/
+
+# 显式保留训练过程 history JSON（体积小，可直接进 Git）
+!models/finetuned/*_history.json
+
+# ---------- 实验缓存与含本地图片链接的 HTML/PNG 报告 ----------
+# 保留：experiments/log.csv、experiments/colab_outputs/、experiments/reports/*.json、*.csv
+experiments/cache/
+experiments/reports/*.html
+experiments/reports/*.png
+
+# ---------- IDE / 系统 / 环境变量 ----------
+.ipynb_checkpoints/
+.gradio/
+.vscode/
+.idea/
+*.log
+*.sqlite
+*.db
+.env
+.env.local
+.DS_Store
+Thumbs.db
+desktop.ini

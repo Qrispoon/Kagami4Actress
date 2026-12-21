@@ -1,0 +1,27 @@
+# Kagami4Actress 本地 Phase 0 环境核心依赖约束
+# 注意：锁定 numpy<2 防止 InsightFace / Albumentations / ONNXRuntime ABI 冲突
+# PyTorch GPU 版需通过 cu124 源单独安装:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+
+numpy<2
+onnxruntime-gpu
+onnx
+insightface
+faiss-cpu
+scikit-learn
+opencv-python
+albumentations
+decord
+yt-dlp
+gradio
+pyyaml
+pandas
+tqdm
+pillow
+requests
+scipy
+matplotlib
+nvidia-cudnn-cu12
+nvidia-cublas-cu12
+nvidia-cuda-runtime-cu12
+nvidia-cufft-cu12

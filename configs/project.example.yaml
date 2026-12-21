@@ -1,0 +1,21 @@
+project:
+  name: Kagami4Actress
+  workspace_root: "."
+  phase: "Phase 5"
+
+paths:
+  # 可选本地视频目录占位（请按需修改；本项目 Phase 2 起默认禁用本地影片抽帧）
+  local_video_dir: ""
+  local_video_annotated: false
+  local_video_disabled: true
+  local_video_notes: "统一走线上公开预览/剧照多源采集路线或自备 112x112 对齐纯人脸数据集。"
+  roster_csv: "data/roster.csv"
+  val_hell_test_dir: "data/val_hell_test"
+  raw_faces_candidates_dir: "data/raw_faces_candidates"
+  raw_faces_clean_dir: "data/raw_faces_clean"
+  packages_dir: "data/packages"
+  insightface_root: "models/insightface"
+  adaface_ir101_ckpt: "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+  glintr100_onnx: "models/insightface/models/antelopev2/glintr100.onnx"
+  experiments_log: "experiments/log.csv"
+  reports_dir: "experiments/reports"

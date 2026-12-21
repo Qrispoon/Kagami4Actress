@@ -1,0 +1,69 @@
+# Kagami4Actress · Round 1 基准炉实验配置
+# 目的：跑通配置驱动微调全链路，立住微调基准分（后续 Round 2–4 只拧单一旋钮做控制变量对比）
+
+exp_id: "R1_exp01_base"
+round: "Round 1"
+
+model:
+  arch: "ir101"
+  embedding_dim: 512
+  # 本地运行路径；在 Colab Notebook 中会通过 --pretrained 自动覆盖为高速盘路径
+  pretrained_path: "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+
+loss:
+  # 可选：subcenter_adaface（按图像质量自适应调整边界） / subcenter_arcface（固定角度边界）
+  type: "subcenter_adaface"
+  # 每位老师维护 K 个子中心原型，吸收早期/晚期妆造、长短发、正侧脸等多模态变化
+  subcenter_k: 3
+  # 角度惩罚边界 m（Round 3 将重点对比 0.35 / 0.40 / 0.45）
+  margin: 0.40
+  # AdaFace 质量缩放系数（官方推荐 0.333）
+  h: 0.333
+  # 余弦相似度缩放因子 s（标准 ArcFace/AdaFace 取 64.0）
+  scale: 64.0
+  # 滑动平均更新率（估算批内特征范数的均值与方差）
+  t_alpha: 0.01
+  label_smoothing: 0.0
+
+train:
+  # 总训练轮数（包含前 warmup_head_epochs 轮的仅训头预热）
+  epochs: 15
+  # 两阶段解冻之阶段一：先冻结骨干只训 output_layer + 分类头，防止随机分类头梯度冲毁预训练权重
+  warmup_head_epochs: 2
+  # 两阶段解冻之阶段二：解冻 Stage 3 & Stage 4（可选：head_only / stage4 / stage3_4 / all）
+  unfreeze_stage: "stage3_4"
+  # 骨干网络学习率（必须很小，防止灾难性遗忘通用人脸知识）
+  backbone_lr: 2.0e-5
+  # 投影层与分类头学习率（新初始化的分类头需要更大学习率快速对齐）
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-4
+  # L4 24GB 显存可稳跑 batch_size=128（若显存吃紧可调小到 64）
+  batch_size: 128
+  # 梯度裁剪上限，防止个别异常难样本把梯度炸飞
+  grad_clip: 5.0
+  # 开启 AMP 混合精度加速（分类头内部已强制 FP32 防 NaN）
+  amp: true
+  # 连续 N 轮内部验证 Top-1 不刷新新高则提前早停
+  early_stop_patience: 5
+  seed: 42
+
+data:
+  # 本地运行路径；在 Colab Notebook 中会通过 --data-dir 覆盖为 /content/faces_train
+  train_dir: "data/raw_faces_clean"
+  # 从净库内部划分 10% 做训练期早停与选模（绝不触碰《地狱考卷 v2》！）
+  val_ratio: 0.10
+  # 少于 5 张图的老师全部留在训练集，避免某类从训练集消失
+  min_imgs_for_val: 5
+  # 可选：random / pk（PK 均衡采样，Round 4 重点对比）
+  sampler: "random"
+  pk_p: 32
+  pk_k: 4
+  num_workers: 4
+
+aug:
+  # 温和影片级增强档位：light / medium / heavy（参数刻意与 Track B 错开防背题）
+  level: "medium"
+
+output:
+  # 本地默认输出目录；在 Colab 中会覆盖到 /content/outputs 并同步回 Google Drive
+  dir: "models/finetuned"

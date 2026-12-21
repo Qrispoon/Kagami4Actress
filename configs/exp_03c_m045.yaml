@@ -1,0 +1,74 @@
+# Kagami4Actress · Round 3 实验 C（控制变量：加大 AdaFace 惩罚角）
+# 相比 R2_exp02c_all_lr1e5 仅变动：margin 0.40 -> 0.45（检验加大角度惩罚边界能否推远撞脸与未知路人）
+
+exp_id: "R3_exp03c_m045"
+round: "Round 3"
+
+model:
+  arch: "ir101"
+  embedding_dim: 512
+  # 本地运行路径；在 Colab Notebook 中会通过 --pretrained 自动覆盖为高速盘路径
+  pretrained_path: "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+
+loss:
+  # 可选：subcenter_adaface（按图像质量自适应调整边界） / subcenter_arcface（固定角度边界）
+  type: "subcenter_adaface"
+  # 每位老师维护 K 个子中心原型（保持与 R2_exp02c 基准一致）
+  subcenter_k: 3
+  # 【本炉唯一变动】角度惩罚边界 m：0.40 -> 0.45，加强类内紧密度与类间排斥力
+  margin: 0.45
+  # AdaFace 质量缩放系数（官方推荐 0.333）
+  h: 0.333
+  # 余弦相似度缩放因子 s（标准 ArcFace/AdaFace 取 64.0）
+  scale: 64.0
+  # 滑动平均更新率（估算批内特征范数的均值与方差）
+  t_alpha: 0.01
+  label_smoothing: 0.0
+
+train:
+  # 总训练轮数（包含前 warmup_head_epochs 轮的仅训头预热）
+  epochs: 15
+  # 真·两阶段解冻之阶段一：冻结整个骨干（含 output_layer）只训分类头，保护预训练特征球面
+  warmup_head_epochs: 2
+  # 全网解冻 + 极小学习率 1.0e-5 温柔精修（锁定 R2_exp02c 双轨最高 Top-1 底座）
+  unfreeze_stage: "all"
+  backbone_lr: 1.0e-5
+  # 阶段二 output_layer 独立学习率倍率（lr = backbone_lr * 2.0 = 2.0e-5）
+  output_layer_lr_mult: 2.0
+  # 新初始化分类头学习率（快速对齐 540 位老师原型）
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-4
+  # L4 24GB 显存可稳跑 batch_size=128（若显存吃紧可调小到 64）
+  batch_size: 128
+  # 梯度裁剪上限，防止个别异常难样本把梯度炸飞
+  grad_clip: 5.0
+  # 开启 AMP 混合精度加速（分类头内部已强制 FP32 防 NaN）
+  amp: true
+  # 解冻阶段连续 N 轮内部双轨综合分不刷新新高则提前早停
+  early_stop_patience: 5
+  # 进入解冻阶段后最少保护轮数（防止刚解冻即被早停误杀）
+  min_unfreeze_epochs: 5
+  seed: 42
+
+data:
+  # 本地运行路径；在 Colab Notebook 中会通过 --data-dir 覆盖为 /content/faces_train
+  train_dir: "data/raw_faces_clean"
+  # 从净库内部划分 10% 做训练期早停与选模（绝不触碰《地狱考卷 v2》！）
+  val_ratio: 0.10
+  # 确定性内部劣化验证集固定随机种子（保证每轮劣化一致、绝对公平可比）
+  val_hard_seed: 2026
+  # 少于 5 张图的老师全部留在训练集，避免某类从训练集消失
+  min_imgs_for_val: 5
+  # 可选：random / pk（PK 均衡采样，Round 4 重点对比）
+  sampler: "random"
+  pk_p: 32
+  pk_k: 4
+  num_workers: 4
+
+aug:
+  # 温和影片级增强档位：light / medium / heavy（参数刻意与 Track B 错开防背题）
+  level: "medium"
+
+output:
+  # 本地默认输出目录；在 Colab 中会覆盖到 /content/outputs 并同步回 Google Drive
+  dir: "models/finetuned"

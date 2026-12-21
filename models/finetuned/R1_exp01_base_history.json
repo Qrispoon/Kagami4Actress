@@ -1,0 +1,125 @@
+{
+  "exp_id": "R1_exp01_base",
+  "round": "Round 1",
+  "config": {
+    "exp_id": "R1_exp01_base",
+    "round": "Round 1",
+    "model": {
+      "arch": "ir101",
+      "embedding_dim": 512,
+      "pretrained_path": "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+    },
+    "loss": {
+      "type": "subcenter_adaface",
+      "subcenter_k": 3,
+      "margin": 0.4,
+      "h": 0.333,
+      "scale": 64.0,
+      "t_alpha": 0.01,
+      "label_smoothing": 0.0
+    },
+    "train": {
+      "epochs": 15,
+      "warmup_head_epochs": 2,
+      "unfreeze_stage": "stage3_4",
+      "backbone_lr": 2e-05,
+      "head_lr": 0.0005,
+      "weight_decay": 0.0001,
+      "batch_size": 128,
+      "grad_clip": 5.0,
+      "amp": true,
+      "early_stop_patience": 5,
+      "seed": 42
+    },
+    "data": {
+      "train_dir": "data/raw_faces_clean",
+      "val_ratio": 0.1,
+      "min_imgs_for_val": 5,
+      "sampler": "random",
+      "pk_p": 32,
+      "pk_k": 4,
+      "num_workers": 4
+    },
+    "aug": {
+      "level": "medium"
+    },
+    "output": {
+      "dir": "models/finetuned"
+    }
+  },
+  "num_classes": 540,
+  "num_train": 21048,
+  "num_val": 2332,
+  "epoch0_val_top1": 99.74,
+  "best_epoch": 0,
+  "best_val_top1": 99.74,
+  "best_val_top5": 100.0,
+  "elapsed_sec": 386.4,
+  "history": [
+    {
+      "epoch": 0,
+      "stage": "pretrained",
+      "loss": null,
+      "val_top1": 99.74,
+      "val_top5": 100.0
+    },
+    {
+      "epoch": 1,
+      "stage": "head_only",
+      "loss": 19.20888,
+      "val_top1": 99.66,
+      "val_top5": 100.0,
+      "lrs": [
+        0.0002625
+      ],
+      "sec": 53.5
+    },
+    {
+      "epoch": 2,
+      "stage": "head_only",
+      "loss": 9.18932,
+      "val_top1": 99.74,
+      "val_top5": 100.0,
+      "lrs": [
+        2.5e-05
+      ],
+      "sec": 54.3
+    },
+    {
+      "epoch": 3,
+      "stage": "stage3_4",
+      "loss": 7.40893,
+      "val_top1": 99.66,
+      "val_top5": 99.96,
+      "lrs": [
+        1.972e-05,
+        0.00049275
+      ],
+      "sec": 81.5
+    },
+    {
+      "epoch": 4,
+      "stage": "stage3_4",
+      "loss": 4.36563,
+      "val_top1": 99.57,
+      "val_top5": 99.87,
+      "lrs": [
+        1.891e-05,
+        0.00047142
+      ],
+      "sec": 81.5
+    },
+    {
+      "epoch": 5,
+      "stage": "stage3_4",
+      "loss": 3.02699,
+      "val_top1": 99.7,
+      "val_top5": 99.96,
+      "lrs": [
+        1.761e-05,
+        0.00043725
+      ],
+      "sec": 81.5
+    }
+  ]
+}
