@@ -63,6 +63,8 @@ Kagami4Actress/
 ├── configs/
 │   ├── project.example.yaml   # 项目路径配置模板（使用前复制为 project.yaml）
 │   └── exp_*.yaml             # Round 1–5 全部训练实验配置
+├── data/
+│   └── index/                 # 预置 541 位向量底库（.faiss + gallery_meta.json，开箱即用）
 ├── experiments/
 │   ├── log.csv                # 全部实验评测总表
 │   ├── colab_outputs/         # Colab 训练日志与 history JSON
@@ -82,7 +84,10 @@ Kagami4Actress/
 │   ├── 04_export_and_index.py # FP16 ONNX 导出 + 三模 FAISS 建库 + 端到端复核
 │   ├── 05_add_teacher.py      # 增量新增 / 补图 / 安全回滚入库脚本
 │   └── r6_grid_search.py      # 本地零算力 TTA / 融合 / 拒识阈值网格搜索
-├── 启动识图神器.bat            # Windows 无黑框一键启动脚本
+├── launcher/
+│   └── KagamiLauncher.cs      # 轻量 Windows 原生启动器源码
+├── Kagami4Actress.exe         # 34.5 KB 无黑框轻量启动器（双击即开）
+├── 旧版UI.bat                  # 备用批处理启动脚本（加 --legacy 开 tkinter）
 ├── requirements.txt
 └── LICENSE
 ```
@@ -91,71 +96,103 @@ Kagami4Actress/
 
 ## 模型权重获取说明
 
-由于 GitHub 对单个文件有 **100 MB 硬限制**（本项目的中间 `.pt` 权重约 `249 MB`/个、最终 FP16 `.onnx` 约 `124 MB`/个），仓库本身仅跟踪源代码、配置与 `*_history.json` 训练记录：
+本项目 **GitHub Release [`v1.0.0`](https://github.com/Qrispoon/Kagami4Actress/releases/tag/v1.0.0)** 已上传全部 **16 个自训权重**（因 GitHub 单文件 100 MB 限制，不直接放 Git 树内）：
 
-1. **本项目自训权重**（`kagami_r5_05a_fp16.onnx`、`kagami_r5_05b_fp16.onnx`、`kagami_adaface_base_fp16.onnx` 及 Round 1–5 中间 `.pt`）：建议发布至本仓库 **GitHub Releases**（单资产支持最高 2 GB）或 **Hugging Face Hub**，下载后放入 `models/onnx/` 与 `models/finetuned/`。
-2. **第三方上游底模**（请自行按原协议从官方渠道获取）：
-   - `AdaFace (IR-101 WebFace12M)` → `models/adaface_ir101_webface12m/pretrained_model/model.pt`
-   - `InsightFace buffalo_l`（含 SCRFD）→ `models/insightface/models/buffalo_l/`
+1. **只用识图工具（推荐，下载 3 个 `.onnx` 即可）**：
+   - `kagami_r5_05a_fp16.onnx`（124 MB，**必下**，单模极速档只需这 1 个）
+   - `kagami_r5_05b_fp16.onnx`（124 MB，三模满配需要）
+   - `kagami_adaface_base_fp16.onnx`（124 MB，三模满配需要）
+   - 下载后统一放进 **`models/onnx/`** 目录。
+2. **仅复现实验 / 继续微调才需下载**：13 个中间 `.pt` 权重（`R1v2_*.pt` ～ `R5_*.pt`，各约 249 MB），放入 `models/finetuned/`。
+3. **检脸模型（自动下载）**：首次识别非对齐截图时，`InsightFace` 会自动将 `buffalo_l`（SCRFD）下载至 `models/insightface/models/buffalo_l/`；若网络受限，可自行下载解压到该目录。
 
 ---
 
-## 快速开始
+## 快速开始（从零开箱即用）
 
-### 1. 安装环境（Python 3.10 + CUDA 12.4）
+> **说明：没有 `data/raw_faces_clean/` 也能直接识图！**
+> 仓库已内置 `data/index/`（3 份 `.faiss` 向量底库 + `gallery_meta.json`，共 541 位目标 / 1,618 条原型向量）。识别全程查询的是向量底库而非原图；没有 `raw_faces_clean/` 的唯一区别是右侧候选卡片显示**首字占位头像**而非参考照片，不影响识别准确率与速度。
+
+### 1. 克隆仓库并安装环境（Python 3.10 + CUDA 12.4）
 
 ```powershell
-# 1) 创建并激活虚拟环境
+# 1) 克隆仓库
+git clone https://github.com/Qrispoon/Kagami4Actress.git
+cd Kagami4Actress
+
+# 2) 创建虚拟环境（注意：启动器固定读取 .venv\pythonw.exe）
 python -m venv .venv
 .\.venv\Scripts\activate
 
-# 2) 安装 PyTorch CUDA 版
+# 3) 安装 PyTorch CUDA 版
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 
-# 3) 安装核心依赖与 PySide6 界面库
+# 4) 安装核心依赖与 PySide6 界面库
 pip install -r requirements.txt
 pip install PySide6-Essentials
 
-# 4) 复制配置文件模板并按需修改路径
+# 5) 复制配置文件模板（使用默认路径即可）
 copy configs\project.example.yaml configs\project.yaml
 ```
 
-> 使用前先跑环境自检：`.\.venv\Scripts\python.exe check_env.py`
+> 可选环境自检：`.\.venv\Scripts\python.exe check_env.py`
 
-### 2. 导出 FP16 ONNX 并构建 FAISS 底库
+### 2. 下载模型权重并放入指定目录
+
+从 [Release v1.0.0](https://github.com/Qrispoon/Kagami4Actress/releases/tag/v1.0.0) 下载 3 个 FP16 ONNX 文件，按如下路径摆放：
+
+```text
+models/
+└── onnx/
+    ├── kagami_r5_05a_fp16.onnx
+    ├── kagami_r5_05b_fp16.onnx
+    └── kagami_adaface_base_fp16.onnx
+```
+
+### 3. 直接启动识图神器
+
+- **双击 `Kagami4Actress.exe`**：无黑框启动 PySide6 暗色界面（默认三模满配 + 开启 `Win+Shift+S` 剪贴板监听）。
+- 若只下载了 `kagami_r5_05a_fp16.onnx`，软件会自动降级为单模极速档运行。
+- **调试看日志**：`Kagami4Actress.exe --console`
+- **旧版 `tkinter` 备用**：`Kagami4Actress.exe --legacy`
+- **无界面推理自检**：`.\.venv\Scripts\python.exe app/desktop_tool.py --self-test "face.png" --already-aligned`
+
+---
+
+## 进阶用法（扩库 / 自建底库）
+
+### A. 增量新增 / 补图 / 回滚人物（无需重训）
+
+> 如仓库内没有 `data/roster.csv`，先新建一个仅含表头的文件：
+> `id,name_jp,aliases,name_zh,kana,source,studio_hint,sample_codes,notes`
+
+```powershell
+# 预演新增第 N+1 位目标（不落盘）
+.\.venv\Scripts\python.exe scripts/05_add_teacher.py --name-jp "新目标名" --name-zh "中文名" --input-dir "照片目录" --dry-run
+
+# 正式入库（已对齐 112×112 图加 --already-aligned）
+.\.venv\Scripts\python.exe scripts/05_add_teacher.py --name-jp "新目标名" --name-zh "中文名" --input-dir "照片目录"
+
+# 已有目标补图刷新
+.\.venv\Scripts\python.exe scripts/05_add_teacher.py --teacher "324_目标目录" --input-dir "照片目录"
+
+# 安全回滚向量（保留磁盘净图与 roster.csv）
+.\.venv\Scripts\python.exe scripts/05_add_teacher.py --remove-teacher "557_目标目录"
+```
+
+入库完成后，在桌面端点击右上角 **「刷新」** 即可热重载生效。
+
+### B. 从零重建你自己的全量 FAISS 底库
 
 准备好 `data/raw_faces_clean/<id>_<name>/*.png`（112×112 对齐纯人脸）与 `data/roster.csv` 后：
 
 ```powershell
-# 导出三套 FP16 ONNX + 对齐校验 + 延迟测速
-python scripts/04_export_and_index.py --export-ensemble-models --skip-index
+# 若想从 .pt 重新导出 ONNX 并建库
+.\.venv\Scripts\python.exe scripts/04_export_and_index.py --export-ensemble-models --build-ensemble-index
 
-# 构建三份同步 kmeans:3 FAISS 索引与 schema 1.1 gallery_meta.json
-python scripts/04_export_and_index.py --skip-export --build-ensemble-index --verify-eval
+# 若已有 models/onnx/*.onnx，直接重建三份同步 FAISS 索引
+.\.venv\Scripts\python.exe scripts/04_export_and_index.py --skip-export --build-ensemble-index
 ```
-
-### 3. 增量新增 / 补图 / 回滚人物（无需重训）
-
-```powershell
-# 预演新增第 N+1 位目标（不落盘）
-python scripts/05_add_teacher.py --name-jp "新目标名" --name-zh "中文名" --input-dir "照片目录" --dry-run
-
-# 正式入库（支持已对齐图加 --already-aligned）
-python scripts/05_add_teacher.py --name-jp "新目标名" --name-zh "中文名" --input-dir "照片目录"
-
-# 已有目标补图刷新
-python scripts/05_add_teacher.py --teacher "324_目标目录" --input-dir "照片目录"
-
-# 安全回滚向量（保留磁盘净图与 roster.csv）
-python scripts/05_add_teacher.py --remove-teacher "557_目标目录"
-```
-
-### 4. 启动桌面识图神器
-
-- **双击 `启动识图神器.bat`**：无黑框启动 PySide6 旗舰暗色界面（默认三模满配 + 开启剪贴板监听）。
-- **调试日志模式**：`启动识图神器.bat --console`
-- **旧版 `tkinter` 备用**：`启动识图神器.bat --legacy`
-- **无界面推理自检**：`python app/desktop_tool.py --self-test "face.png" --already-aligned`
 
 ---
 
