@@ -1,14 +1,38 @@
-# Kagami4Actress
+# Kagami4Actress — 离线毫秒级女优人脸识别模型
 
-这是一个基于 **AdaFace (IR-101) + Sub-center AdaFace** 打造的离线、毫秒级、抗模糊 / 抗跨年代 / 抗妆造变化的女优人脸识别系统，导出为 **FP16 ONNX + FAISS** 向量底库，并封装为轻量 Windows 桌面端（`Kagami4Actress.exe`）。
+> **Offline Millisecond-Level Actress Face Recognition & Open-Set Retrieval Tool**  
+> Built with `AdaFace (IR-101)` + `Sub-center AdaFace` + `FP16 ONNX` + `FAISS` + `PySide6`.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Qrispoon/Kagami4Actress?color=brightgreen)](https://github.com/Qrispoon/Kagami4Actress/releases)
+[![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)](requirements.txt)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX-FP16%2014.7ms-005CED?logo=onnx&logoColor=white)](https://github.com/Qrispoon/Kagami4Actress/releases)
+[![FAISS](https://img.shields.io/badge/FAISS-809%20Targets-orange)](data/index/)
+
+**IN A WORD**：截图或拖入图片，14.7 ms 本地离线认出是谁；支持模糊、水印、薄码、美颜、跨年代和未知人物拒识。
+
+[快速开始](#快速开始从零开箱即用) · [下载权重 Release](https://github.com/Qrispoon/Kagami4Actress/releases) · [评测总表](#全里程碑评测总表地狱考卷-v2track-a-314-题--track-b-500-题) · [English README](README_EN.md)
+
+<!-- 可选：放一张仅含安全头像预览框的桌面端截图 -->
+<!-- ![Desktop Preview](docs/preview.png) -->
+
+## 你可能会在以下场景用到它
+- **截图 / 拖拽识人**：刷视频或看图时不确定是谁，本地一键识别，**全程不上传图片**
+- **开集拒识 / 同脸防误认**：内置 809 位分级底库，支持 `scripts/05_add_teacher.py` 零重训新增目标
+- **技术参考与复现**：完整包含 `AdaFace` 微调、`video_robust` 视频鲁棒增强、`tier_kmeans` + `Margin` 拒识与 22 组严格单变量消融实验台账
+
+
+## 项目简介
+
+这是一个基于 **AdaFace (IR-101) + Sub-center AdaFace** 打造的离线、毫秒级、抗模糊 / 抗跨年代 / 抗妆造变化的女优人脸识别模型，导出为 **FP16 ONNX + FAISS** 向量底库，并封装为轻量 Windows 桌面端（`Kagami4Actress.exe`）。
 
 项目经历了两代更新：
-- **v1.0（541 位目标 / 23.8k 训练集）**：从零搭建采集清洗管线与测试集（Track A 314 题 + Track B 500 题五维破坏），历经 Round 0 ～ Round 6 七轮科学单变量实验，最终以三模满配（`05a + 05b + adaface_base`）+ `kmeans:3` + TTA + Margin 联合拒识达成 `96.19% Top-1` / `99.15% Top-5` / `0.9595 AUROC` / `25.97 ms`。在Track B破坏性图片测试中，也达到了 `50%+ Top-1` 
-- **v2.0（809 位目标 / 105.9k 训练集）**：在 v1.0 基础上攻克训练 I/O 瓶颈，将训练池扩充至 1,573 类 / 105,946 张（含764 类同域负类），引入 `video_robust` 视频鲁棒增强与 `tier_kmeans` 分级底库，由k4 + vrob融合后达到 **`96.19%~97.03% Top-1` / `60.80%~61.00% Track B` / `0.9821~0.9825 AUROC` / `7.69%~8.97%FPR@TPR95` / `90.25%`绿灯召回
+- **v1.0（541 位目标 / 23.8k 训练集）**：从零搭建采集清洗管线与测试集（Track A 314 题 + Track B 500 题五维破坏），历经 Round 0 ～ Round 6 七轮科学单变量实验，最终以三模满配（`05a + 05b + adaface_base`）+ `kmeans:3` + TTA + Margin 联合拒识达成 `96.19% Top-1` / `99.15% Top-5` / `0.9595 AUROC` / `25.97 ms`。在 Track B 破坏性图片测试中，也达到了 `50%+ Top-1`。
+- **v2.0（809 位目标 / 105.9k 训练集）**：在 v1.0 基础上攻克训练 I/O 瓶颈，将训练池扩充至 1,573 类 / 105,946 张（含 764 类同域负类），引入 `video_robust` 视频鲁棒增强与 `tier_kmeans` 分级底库，由 `k4 + vrob` 融合后达到 **`96.19%~97.03% Top-1` / `60.80%~61.00% Track B` / `0.9821~0.9825 AUROC` / `7.69%~8.97% FPR@TPR95` / `90.25%` 绿灯召回**。
 
-> 本仓库开源完整源码、v1/v2 全套训练配置、Colab L4 批量训练 Notebook、全量训练曲线（`*_history.json`）与实验评测台账（`experiments/log.csv` / `experiments/reports/*.json`），并内置 809 位 `data/index/` 向量底库；私有的训练集、测试集恕无法公开。权重上传到release。
+> 本仓库开源完整源码、v1/v2 全套训练配置、Colab L4 批量训练 Notebook、全量训练曲线（`*_history.json`）与实验评测台账（`experiments/log.csv` / `experiments/reports/*.json`），并内置 809 位 `data/index/` 向量底库；私有的训练集、测试集恕无法公开。权重上传到 Release。
 
-#### AI代码含量99.5%，观前请注意。感谢Gemini neon小姐的协助~~感谢这个人类协助Gemini~~。下次还找你扮猫娘。下面的都是她写的
+> *AI 代码含量 99.5%，观前请注意。感谢 Gemini neon 小姐的协助~~感谢这个人类协助 Gemini~~。下次还找你扮猫娘。下面的都是她写的。*
 
 
 
