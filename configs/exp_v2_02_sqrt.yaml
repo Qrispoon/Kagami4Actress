@@ -1,0 +1,54 @@
+# Kagami4Actress · V2.2 实验 02（单变量：SqrtClassSampler 平方根类别均衡采样）
+# 相比 V2_exp01_scale_med 唯一变动：data.sampler: random -> sqrt (sqrt_power=0.5)
+
+exp_id: "V2_exp02_sqrt"
+round: "V2.2"
+
+model:
+  arch: "ir101"
+  embedding_dim: 512
+  pretrained_path: "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+
+loss:
+  type: "subcenter_adaface"
+  subcenter_k: 3
+  margin: 0.40
+  h: 0.333
+  scale: 64.0
+  t_alpha: 0.01
+  label_smoothing: 0.0
+
+train:
+  epochs: 14
+  warmup_head_epochs: 2
+  unfreeze_stage: "all"
+  backbone_lr: 1.0e-5
+  output_layer_lr_mult: 2.0
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-4
+  batch_size: 128
+  grad_clip: 5.0
+  amp: true
+  cudnn_benchmark: true
+  allow_low_vram_large_batch: false
+  early_stop_patience: 5
+  min_unfreeze_epochs: 6
+  seed: 42
+
+data:
+  train_dir: "data/v2_main_clean"
+  pack_dir: "data/packages/v2_1_pack"
+  cache_mode: "mmap"
+  use_negatives: true
+  val_ratio: 0.10
+  val_hard_seed: 2026
+  min_imgs_for_val: 5
+  sampler: "sqrt"
+  sqrt_power: 0.5
+  num_workers: 4
+
+aug:
+  level: "medium"
+
+output:
+  dir: "models/finetuned_v2"

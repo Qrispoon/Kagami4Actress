@@ -55,60 +55,49 @@ EMBEDDING_DIM = 512
 INPUT_SIZE = (112, 112)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg"}
 
-DEFAULT_CKPT = "models/finetuned/R5_exp05a_data_med_e25_best.pt"
-DEFAULT_ONNX_OUT = "models/onnx/kagami_r5_05a_fp16.onnx"
+DEFAULT_CKPT = "models/finetuned_v2/V2_exp04_k4_best.pt"
+DEFAULT_ONNX_OUT = "models/onnx/kagami_v2_k4_fp16.onnx"
 DEFAULT_ONNX_DIR = "models/onnx"
 DEFAULT_CLEAN_DIR = "data/raw_faces_clean"
 DEFAULT_INDEX_DIR = "data/index"
 
-# 额外可导出的集成模型：(别名, 源权重相对路径, 输出文件名)
+# 额外可导出的 V2 集成模型：(别名, 源权重相对路径, 输出文件名)
 ENSEMBLE_EXPORT_SPECS: list[tuple[str, str, str]] = [
     (
-        "05b",
-        "models/finetuned/R5_exp05b_data_heavy_e25_best.pt",
-        "kagami_r5_05b_fp16.onnx",
-    ),
-    (
-        "adaface_base",
-        "models/adaface_ir101_webface12m/pretrained_model/model.pt",
-        "kagami_adaface_base_fp16.onnx",
+        "vrob",
+        "models/finetuned_v2/V2_exp03_vrob_best.pt",
+        "kagami_v2_vrob_fp16.onnx",
     ),
 ]
 
-# 与 R6 校准结果保持一致的拒识口径（单模 05a 极速档）
-MARGIN_ALPHA = 0.2
-GREEN_TAU = 0.4533
-YELLOW_TAU = 0.3329
-RED_BELOW = 0.3329
+# V2.2 校准拒识口径（单模 k4 极速档：tier_kmeans + TTA）
+MARGIN_ALPHA = 0.0
+GREEN_TAU = 0.3921
+YELLOW_TAU = 0.3327
+RED_BELOW = 0.3327
 
-# 三模满配（05a + 05b + adaface_base）拒识口径与模型权重
-ENSEMBLE_GREEN_TAU = 0.4417
-ENSEMBLE_YELLOW_TAU = 0.3515
-ENSEMBLE_RED_BELOW = 0.3515
+# V2.2 双模满配（k4 + vrob, 0.6/0.4, tier_kmeans + TTA）拒识口径与模型权重
+ENSEMBLE_MARGIN_ALPHA = 0.3
+ENSEMBLE_GREEN_TAU = 0.4276
+ENSEMBLE_YELLOW_TAU = 0.3578
+ENSEMBLE_RED_BELOW = 0.3578
 SCORE_FORMULA = "top1_sim + alpha * (top1_sim - top2_sim)"
 
-# 三模满配建库规格：使用严格一致的老师顺序与 vector_id 顺序，各建一份 FAISS
+# V2.0 双模满配建库规格：使用严格一致的老师顺序与 vector_id 顺序，各建一份 FAISS
 ENSEMBLE_INDEX_MODELS: list[dict[str, Any]] = [
     {
-        "alias": "05a",
-        "weight": 0.4,
-        "onnx_filename": "kagami_r5_05a_fp16.onnx",
+        "alias": "k4",
+        "weight": 0.6,
+        "onnx_filename": "kagami_v2_k4_fp16.onnx",
         "faiss_file": "all_teachers.faiss",
         "source_ckpt": DEFAULT_CKPT,
     },
     {
-        "alias": "05b",
+        "alias": "vrob",
         "weight": 0.4,
-        "onnx_filename": "kagami_r5_05b_fp16.onnx",
-        "faiss_file": "all_teachers_05b.faiss",
-        "source_ckpt": "models/finetuned/R5_exp05b_data_heavy_e25_best.pt",
-    },
-    {
-        "alias": "adaface_base",
-        "weight": 0.2,
-        "onnx_filename": "kagami_adaface_base_fp16.onnx",
-        "faiss_file": "all_teachers_adaface_base.faiss",
-        "source_ckpt": "models/adaface_ir101_webface12m/pretrained_model/model.pt",
+        "onnx_filename": "kagami_v2_vrob_fp16.onnx",
+        "faiss_file": "all_teachers_vrob.faiss",
+        "source_ckpt": "models/finetuned_v2/V2_exp03_vrob_best.pt",
     },
 ]
 
@@ -797,7 +786,7 @@ def export_and_benchmark_ensemble(
             "ensemble_models": [],
         }
 
-    sessions: list[tuple[str, OnnxEmbedder]] = [("05a", main_embedder)] + extra_embedders
+    sessions: list[tuple[str, OnnxEmbedder]] = [("k4", main_embedder)] + extra_embedders
     single_latency: dict[str, dict[str, float]] = {}
     single_batch2_latency: dict[str, dict[str, float]] = {}
     for alias, emb in sessions:
@@ -936,17 +925,30 @@ def safe_read_faiss_index(path: Path) -> Any:
         return faiss.read_index(str(path))
 
 
+def tier_k_for_count(n: int) -> int:
+    """V2 分级聚类原型数：按单人净图数自适应分配 1~5 个原型，兼顾长尾与高产多妆造。"""
+    if n < 20:
+        return 1
+    if n < 50:
+        return 2
+    if n < 100:
+        return 3
+    if n < 145:
+        return 4
+    return 5
+
+
 def cluster_teacher_features(t_feats: np.ndarray) -> np.ndarray:
-    """按 kmeans:3 口径对单个老师的 L2 归一化特征聚类，并返回 L2 归一化中心。"""
+    """按 V2 tier_kmeans 口径对单个老师的 L2 归一化特征聚类，并返回 L2 归一化中心。"""
     t_feats = np.ascontiguousarray(t_feats, dtype=np.float32)
     n = t_feats.shape[0]
     if n == 0:
         return np.zeros((0, EMBEDDING_DIM), dtype=np.float32)
-    # 与 r6_grid_search.py 的 kmeans:3 完全一致
-    if n <= 3:
-        centers = t_feats.copy()
+    k_req = min(tier_k_for_count(n), n)
+    if k_req <= 1:
+        centers = l2_normalize(t_feats.mean(axis=0, keepdims=True), axis=1).astype(np.float32)
     else:
-        km = KMeans(n_clusters=3, n_init=5, random_state=42)
+        km = KMeans(n_clusters=k_req, n_init=5, random_state=42)
         km.fit(t_feats)
         centers = l2_normalize(km.cluster_centers_, axis=1).astype(np.float32)
     return np.ascontiguousarray(centers, dtype=np.float32)
@@ -1111,7 +1113,7 @@ def build_faiss_gallery(
             "embedding_dim": EMBEDDING_DIM,
             "precision": "fp16_keep_io_fp32",
             "tta": True,
-            "gallery_mode": "kmeans:3",
+            "gallery_mode": "tier_kmeans",
             "onnx_size_mb": round(onnx_path.stat().st_size / (1024 * 1024), 2),
             "providers": list(embedder.providers),
         },
@@ -1385,7 +1387,7 @@ def build_ensemble_faiss_gallery(
 
     ensemble_rejection = {
         "score_formula": SCORE_FORMULA,
-        "alpha": MARGIN_ALPHA,
+        "alpha": ENSEMBLE_MARGIN_ALPHA,
         "green_tau": ENSEMBLE_GREEN_TAU,
         "yellow_tau": ENSEMBLE_YELLOW_TAU,
         "red_below": ENSEMBLE_RED_BELOW,
@@ -1402,7 +1404,7 @@ def build_ensemble_faiss_gallery(
         main_onnx_path = onnx_dir / str(ENSEMBLE_INDEX_MODELS[0]["onnx_filename"])
 
     meta = {
-        "schema_version": "1.1",
+        "schema_version": "1.2",
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "model_info": {
             "name": main_onnx_path.stem,
@@ -1412,7 +1414,7 @@ def build_ensemble_faiss_gallery(
             "embedding_dim": EMBEDDING_DIM,
             "precision": "fp16_keep_io_fp32",
             "tta": True,
-            "gallery_mode": "kmeans:3",
+            "gallery_mode": "tier_kmeans",
             "onnx_size_mb": round(main_onnx_path.stat().st_size / (1024 * 1024), 2),
             "providers": main_providers,
         },

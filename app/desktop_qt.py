@@ -2123,7 +2123,7 @@ class MainWindow(QMainWindow):
         seg_layout.setSpacing(2)
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
-        self._mode_btn_ensemble = self._make_seg_button("三模满配", "ensemble", seg)
+        self._mode_btn_ensemble = self._make_seg_button("V2 双模满配", "ensemble", seg)
         self._mode_btn_single = self._make_seg_button("单模极速", "single", seg)
         self._mode_group.addButton(self._mode_btn_ensemble, 0)
         self._mode_group.addButton(self._mode_btn_single, 1)
@@ -2899,7 +2899,7 @@ class MainWindow(QMainWindow):
             if self._mode == "ensemble":
                 mode_text = str(self._engine.mode_status)
             else:
-                mode_text = "单模极速 (05a)"
+                mode_text = "V2 单模极速 (k4)"
             self.status_bar.set_backend(provider, mode_text, "ready")
         elif self._engine_error:
             self.status_bar.set_backend(None, "", "error")
@@ -2921,7 +2921,7 @@ class MainWindow(QMainWindow):
         self._mode = mode
         self._refresh_mode_buttons()
         self._refresh_backend_status()
-        label = "三模满配" if mode == "ensemble" else "单模极速"
+        label = "V2 双模满配" if mode == "ensemble" else "V2 单模极速"
         self.show_toast(f"已切换引擎档位：{label}", "accent")
         if self._prepared is not None and self._engine_ready and self._engine is not None:
             self._dispatch_prepared(self._prepared, self._current_face_idx, "mode")
@@ -3595,7 +3595,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("ensemble", "single"),
         default="ensemble",
-        help="引擎档位：ensemble=三模满配（默认），single=单模极速 05a",
+        help="引擎档位：ensemble=V2 双模满配（默认），single=V2 单模极速 k4",
     )
     parser.add_argument(
         "--no-clipboard",

@@ -1,0 +1,72 @@
+# Kagami4Actress · V2.0 训练 I/O 与吞吐基准（只做工程门禁，不产出打分模型）
+# 用法（本地或 Colab）：
+#   python scripts/train_adaface.py --config configs/v2_0_io_bench.yaml \
+#     --cache-mode disk --batch-size 128 --max-epochs 1 \
+#     --output-dir experiments/cache/v2_0_bench/disk_bs128
+#   然后切换 ram / mmap 与 bs=128 / 256 重复。
+#
+# 关键点：
+#   - warmup_head_epochs=0：首轮即 all 全网反传，测到真实训练吞吐，而不是只测 head_only 前向。
+#   - 本配置在 V2.1 打包数据产出前用现有 541 位 / 23,794 张净库即可跑；
+#     有 pack_dir 后可额外测 mmap。
+#   - 仅用于 I/O 基准，不是 V2.2 炼丹配方；后者必须等 V2.1 数据验收后另建。
+
+exp_id: "V2_0_io_bench"
+round: "V2.0"
+
+model:
+  arch: "ir101"
+  embedding_dim: 512
+  pretrained_path: "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+
+loss:
+  type: "subcenter_adaface"
+  subcenter_k: 3
+  margin: 0.40
+  h: 0.333
+  scale: 64.0
+  t_alpha: 0.01
+  label_smoothing: 0.0
+
+train:
+  # 只跑 1 轮；benchmark 命令会用 --max-epochs 1 再锁一次
+  epochs: 1
+  # 必须为 0，才能把全网反传纳入吞吐测量
+  warmup_head_epochs: 0
+  unfreeze_stage: "all"
+  backbone_lr: 1.0e-5
+  output_layer_lr_mult: 2.0
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-4
+  batch_size: 128
+  grad_clip: 5.0
+  amp: true
+  # V2.0 目标开关；测速时保持 true
+  cudnn_benchmark: true
+  # 12GB 卡（如 RTX 3080 Ti）跑 bs=256 会被内置显存保护拦截，请到 Colab L4 24GB 补测；
+  # 确需在 12GB 卡强行尝试才改为 true。
+  allow_low_vram_large_batch: false
+  early_stop_patience: 7
+  min_unfreeze_epochs: 1
+  seed: 42
+
+data:
+  train_dir: "data/raw_faces_clean"
+  val_ratio: 0.10
+  val_hard_seed: 2026
+  min_imgs_for_val: 5
+  sampler: "random"
+  pk_p: 32
+  pk_k: 4
+  num_workers: 4
+  # V2.0 新增：disk（逐图读取） / ram（常驻内存） / mmap（映射 .npy 打包）
+  # 基准命令会显式覆盖；默认 ram 表示 V2 起默认走常驻缓存。
+  cache_mode: "ram"
+  # V2.1 打包完成后填：experiments/cache 或 /content 下的 .npy 包目录
+  pack_dir: ""
+
+aug:
+  level: "medium"
+
+output:
+  dir: "experiments/cache/v2_0_bench"

@@ -1298,6 +1298,7 @@ def main() -> int:
     parser.add_argument("--no-cache", action="store_true", help="禁用底库/考卷特征缓存")
     parser.add_argument("--no-log", action="store_true", help="仅跑评测不写 experiments/log.csv")
     parser.add_argument("--track-b-dir", type=str, default="data/val_hell_test_track_b", help="Track B 五维破坏考卷目录")
+    parser.add_argument("--gallery-dir", type=str, default="", help="可选：覆盖默认底库目录（如 data/v2_main_clean）")
     parser.add_argument("--skip-track-b", action="store_true", help="跳过 Track B 评测")
     parser.add_argument("--out-html", type=str, default="", help="错题本输出路径（默认自动生成）")
     parser.add_argument("--out-summary", type=str, default="", help="机器可读 JSON 汇总路径（默认自动生成）")
@@ -1305,7 +1306,12 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = p1_common.load_project_config()
-    clean_root = WORKSPACE / cfg["paths"]["raw_faces_clean_dir"]
+    clean_root = (
+        (Path(args.gallery_dir) if Path(args.gallery_dir).is_absolute() else WORKSPACE / args.gallery_dir)
+        if args.gallery_dir
+        else WORKSPACE / cfg["paths"]["raw_faces_clean_dir"]
+    )
+    gallery_cache_prefix = f"gallery_{clean_root.name}_" if args.gallery_dir else "gallery_"
     val_root = WORKSPACE / cfg["paths"]["val_hell_test_dir"]
     tb_root = WORKSPACE / args.track_b_dir
     log_csv = WORKSPACE / cfg["paths"]["experiments_log"]
@@ -1340,7 +1346,7 @@ def main() -> int:
         print(f"加载模型: {name} -> {path} (weight={weight})")
         embedder = FaceEmbedder(name=name, model_path=path, batch_size=args.batch_size)
         tag = f"{name}_{path.stem}"
-        g_cache = (cache_dir / f"gallery_{tag}_tta{int(args.tta)}.npy") if (cache_dir and args.limit_teachers is None) else None
+        g_cache = (cache_dir / f"{gallery_cache_prefix}{tag}_tta{int(args.tta)}.npy") if (cache_dir and args.limit_teachers is None) else None
         q_cache = (cache_dir / f"val_{tag}_tta{int(args.tta)}.npy") if cache_dir else None
         tb_cache = (cache_dir / f"val_trackb_{tag}_tta{int(args.tta)}.npy") if (cache_dir and tb_paths) else None
 

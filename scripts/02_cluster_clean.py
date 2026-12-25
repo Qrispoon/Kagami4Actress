@@ -49,8 +49,13 @@ def l2_normalize(mat: np.ndarray) -> np.ndarray:
     return (mat / norms).astype(np.float32)
 
 
-def dbscan_lock_main_identity(embs: np.ndarray, eps: float = 0.52) -> tuple[np.ndarray, dict[str, Any]]:
-    """通过 DBSCAN 锁定目标女主主簇，并兼容同人跨年代妆造微漂移亚簇，踢掉共演女二与杂脸。"""
+def dbscan_lock_main_identity(
+    embs: np.ndarray,
+    eps: float = 0.52,
+    anchor_mask: np.ndarray | None = None,
+    anchor_sim_min: float = 0.48,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """通过 DBSCAN 锁定目标女主主簇，支持高置信 gallery 锚定校验，踢掉共演女二与杂脸。"""
     n = len(embs)
     if n == 0:
         return np.zeros(0, dtype=bool), {"clusters": 0, "kept": 0, "dropped_noise": 0}
@@ -62,8 +67,7 @@ def dbscan_lock_main_identity(embs: np.ndarray, eps: float = 0.52) -> tuple[np.n
 
     unique_clusters = [c for c in set(labels) if c != -1]
     if not unique_clusters:
-        # 兜底：若候选稀疏未成簇，则以全集均值中心相似度 >= 0.45 过滤离群杂脸
-        center = embs.mean(axis=0)
+        center = embs[anchor_mask].mean(axis=0) if (anchor_mask is not None and anchor_mask.sum() >= 3) else embs.mean(axis=0)
         center /= max(1e-12, float(np.linalg.norm(center)))
         sims = embs @ center
         mask = sims >= 0.45
@@ -72,9 +76,16 @@ def dbscan_lock_main_identity(embs: np.ndarray, eps: float = 0.52) -> tuple[np.n
         return mask, {"clusters": 0, "kept": int(mask.sum()), "dropped_noise": int((~mask).sum()), "fallback": True}
 
     cluster_sizes = {c: int((labels == c).sum()) for c in unique_clusters}
-    main_c = max(cluster_sizes, key=lambda c: cluster_sizes[c])
+    # 若启用 gallery 锚定且 gallery 样本在某个簇占优，优先锁定该簇为主簇
+    if anchor_mask is not None and int(anchor_mask.sum()) >= 5:
+        gallery_cluster_sizes = {c: int(((labels == c) & anchor_mask).sum()) for c in unique_clusters}
+        best_gc = max(gallery_cluster_sizes, key=lambda c: gallery_cluster_sizes[c])
+        main_c = best_gc if gallery_cluster_sizes[best_gc] >= 3 else max(cluster_sizes, key=lambda c: cluster_sizes[c])
+    else:
+        main_c = max(cluster_sizes, key=lambda c: cluster_sizes[c])
 
-    main_center = embs[labels == main_c].mean(axis=0)
+    main_pts = embs[(labels == main_c) & anchor_mask] if (anchor_mask is not None and int(((labels == main_c) & anchor_mask).sum()) >= 3) else embs[labels == main_c]
+    main_center = main_pts.mean(axis=0)
     main_center /= max(1e-12, float(np.linalg.norm(main_center)))
 
     accepted_clusters = {main_c}
@@ -83,14 +94,13 @@ def dbscan_lock_main_identity(embs: np.ndarray, eps: float = 0.52) -> tuple[np.n
             continue
         c_center = embs[labels == c].mean(axis=0)
         c_center /= max(1e-12, float(np.linalg.norm(c_center)))
-        # 与主簇中心余弦相似度 >= 0.56 视为同一位老师的不同年代/妆造亚簇
         if float(main_center @ c_center) >= 0.56:
             accepted_clusters.add(c)
 
     mask = np.isin(labels, list(accepted_clusters))
-    # 再做一次紧致边界过滤，剔除主簇边缘可能的低相似杂帧
     sims_to_main = embs @ main_center
-    mask = mask & (sims_to_main >= 0.45)
+    thresh = anchor_sim_min if (anchor_mask is not None and int(anchor_mask.sum()) >= 5) else 0.45
+    mask = mask & (sims_to_main >= thresh)
 
     return mask, {
         "clusters": len(unique_clusters),
@@ -101,35 +111,96 @@ def dbscan_lock_main_identity(embs: np.ndarray, eps: float = 0.52) -> tuple[np.n
     }
 
 
+def apply_max_per_work(
+    records: list[dict[str, Any]],
+    embs: np.ndarray,
+    max_per_work: int,
+) -> tuple[list[dict[str, Any]], np.ndarray]:
+    """限制同一部作品最多保留 max_per_work 张差异最大的脸，根除同片连拍注水。"""
+    if max_per_work <= 0 or len(records) <= max_per_work:
+        return records, embs
+
+    by_work: dict[str, list[int]] = {}
+    for idx, rec in enumerate(records):
+        code = (rec.get("code") or f"_nocode_{idx}").upper().strip()
+        by_work.setdefault(code, []).append(idx)
+
+    kept_indices: list[int] = []
+    for code, idxs in by_work.items():
+        if len(idxs) <= max_per_work:
+            kept_indices.extend(idxs)
+            continue
+        sub_embs = embs[idxs]
+        km = KMeans(n_clusters=max_per_work, n_init=5, random_state=42)
+        c_ids = km.fit_predict(sub_embs)
+        for cid in range(max_per_work):
+            members = [idxs[m] for m in np.where(c_ids == cid)[0]]
+            if not members:
+                continue
+            best_i = max(
+                members,
+                key=lambda i: (
+                    float(records[i].get("lap_var", 0.0))
+                    * (1.0 if abs(float(records[i].get("yaw", 0.0))) <= 38.0 else 0.75)
+                    * (1.0 if float(records[i].get("det_score", 0.0)) >= 0.78 else 0.85)
+                ),
+            )
+            kept_indices.append(best_i)
+
+    kept_indices.sort()
+    return [records[i] for i in kept_indices], embs[kept_indices]
+
+
+def compute_adaptive_cap(records: list[dict[str, Any]], fallback_k: int) -> int:
+    """按有效作品数 W 自适应分档封顶（W<=3:25, 4..8:60, 9..18:100, W>=19:150）。"""
+    works = {r.get("code", "").upper().strip() for r in records if r.get("code")}
+    w = len(works)
+    if w <= 3:
+        return 25
+    if w <= 8:
+        return 60
+    if w <= 18:
+        return 100
+    return max(150, fallback_k)
+
+
 def kmeans_diversity_pick(
     records: list[dict[str, Any]],
     embs: np.ndarray,
     target_k: int = 50,
+    sims_to_main: np.ndarray | None = None,
 ) -> list[int]:
-    """K-Means 聚类做多样性去重，每簇挑选最清晰、正脸度高的一张代表图。"""
+    """K-Means 聚类做多样性去重，综合检测置信度、特征保真度与封顶清晰度挑选干净代表图。"""
     n = len(records)
     if n == 0:
         return []
     if n <= target_k:
         return list(range(n))
 
+    if sims_to_main is None:
+        center = embs.mean(axis=0)
+        center /= max(1e-12, float(np.linalg.norm(center)))
+        sims_to_main = embs @ center
+
     km = KMeans(n_clusters=target_k, n_init=10, random_state=42)
     c_ids = km.fit_predict(embs)
+
+    def _quality_score(idx: int) -> float:
+        rec = records[idx]
+        det = max(0.1, float(rec.get("det_score", 0.75)))
+        sim = max(0.1, float(sims_to_main[idx]))
+        lap = max(0.0, float(rec.get("lap_var", 100.0)))
+        # 对数封顶清晰度，防止铁丝网/马赛克等高频噪声纹理刷爆 lap_var 骗过选图
+        lap_factor = min(1.0, float(np.log1p(lap) / np.log1p(500.0)))
+        yaw_factor = 1.0 if abs(float(rec.get("yaw", 0.0))) <= 38.0 else 0.78
+        return (det ** 2.0) * (sim ** 1.5) * (0.35 + 0.65 * lap_factor) * yaw_factor
 
     chosen: list[int] = []
     for cid in range(target_k):
         members = np.where(c_ids == cid)[0]
         if len(members) == 0:
             continue
-        # 清晰度优先，兼顾检测置信度与不过度极端侧脸
-        best_idx = max(
-            members,
-            key=lambda idx: (
-                float(records[int(idx)].get("lap_var", 0.0))
-                * (1.0 if abs(float(records[int(idx)].get("yaw", 0.0))) <= 38.0 else 0.75)
-                * (1.0 if float(records[int(idx)].get("det_score", 0.0)) >= 0.78 else 0.85)
-            ),
-        )
+        best_idx = max(members, key=lambda idx: _quality_score(int(idx)))
         chosen.append(int(best_idx))
 
     chosen.sort()
@@ -143,6 +214,11 @@ def clean_single_teacher(
     val_dhashes: list[str],
     target_k: int,
     dbscan_eps: float,
+    max_per_work: int = 0,
+    adaptive_cap: bool = False,
+    anchor_source: str = "",
+    min_det_score: float = 0.76,
+    anchor_sim_min: float = 0.50,
 ) -> dict[str, Any] | None:
     meta_path = cand_teacher_dir / "metadata.jsonl"
     emb_path = cand_teacher_dir / "embeddings.npy"
@@ -215,15 +291,39 @@ def clean_single_teacher(
             "head_files": [],
         }
 
+    # 1.5 强遮挡/低检测置信度前置过滤（样本充足时剔除网格遮挡与严重糊脸，少片老师自动放宽）
+    if min_det_score > 0 and len(valid_records) > 25:
+        hi_mask = [float(r.get("det_score", 1.0)) >= min_det_score for r in valid_records]
+        if sum(hi_mask) >= 20:
+            valid_records = [r for r, ok in zip(valid_records, hi_mask) if ok]
+            valid_emb_indices = [i for i, ok in zip(valid_emb_indices, hi_mask) if ok]
+
     embs = l2_normalize(embs_all[valid_emb_indices])
 
-    # 2. DBSCAN 锁女主主簇
-    keep_mask, db_stats = dbscan_lock_main_identity(embs, eps=dbscan_eps)
+    # 2. DBSCAN 锁女主主簇（可选 gallery 锚定）
+    anchor_mask = None
+    if anchor_source == "gallery":
+        # 优先采用非 SWX 官方剧照或全部剧照作为高置信锚点
+        official_gal = np.array(
+            [(r.get("source_type") == "gallery" and r.get("site") != "SWX") for r in valid_records],
+            dtype=bool,
+        )
+        all_gal = np.array([(r.get("source_type") == "gallery") for r in valid_records], dtype=bool)
+        anchor_mask = official_gal if int(official_gal.sum()) >= 5 else (all_gal if int(all_gal.sum()) >= 5 else None)
+
+    keep_mask, db_stats = dbscan_lock_main_identity(
+        embs, eps=dbscan_eps, anchor_mask=anchor_mask, anchor_sim_min=anchor_sim_min
+    )
     kept_records = [rec for rec, flag in zip(valid_records, keep_mask) if flag]
     kept_embs = embs[keep_mask]
 
-    # 3. K-Means 多样性去重
-    chosen_idxs = kmeans_diversity_pick(kept_records, kept_embs, target_k=target_k)
+    # 2.5 单部作品配额上限（防同片连拍注水）
+    if max_per_work > 0 and kept_records:
+        kept_records, kept_embs = apply_max_per_work(kept_records, kept_embs, max_per_work=max_per_work)
+
+    # 3. K-Means 多样性去重（可选自适应封顶）
+    effective_k = compute_adaptive_cap(kept_records, target_k) if adaptive_cap else target_k
+    chosen_idxs = kmeans_diversity_pick(kept_records, kept_embs, target_k=effective_k)
     final_records = [kept_records[i] for i in chosen_idxs]
 
     # 4. 写入干净训练集（112x112）与纯人头质检图（_heads/256x256）
@@ -282,7 +382,7 @@ def clean_single_teacher(
     return summary
 
 
-def generate_check_html(clean_root: Path, teacher_summaries: list[dict[str, Any]]) -> Path:
+def generate_check_html(clean_root: Path, teacher_summaries: list[dict[str, Any]], html_name: str = "check_dataset.html") -> Path:
     """生成仅展示 256x256 纯人头的 check_dataset.html 质检画廊。"""
     total_teachers = len(teacher_summaries)
     total_final = sum(t["final_count"] for t in teacher_summaries)
@@ -458,9 +558,47 @@ def generate_check_html(clean_root: Path, teacher_summaries: list[dict[str, Any]
 </body>
 </html>
 """
-    out_html = clean_root / "check_dataset.html"
+    out_html = clean_root / html_name
     out_html.write_text(doc, encoding="utf-8")
     return out_html
+
+
+def pack_safe_npy(clean_root: Path, out_dir: Path, prefix: str = "faces_v2") -> tuple[int, int, Path]:
+    """仅将 112x112 对齐纯人脸打包为 uint8 .npy + meta.json，方便 Colab 秒级加载进 RAM。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    imgs_list: list[np.ndarray] = []
+    labels: list[int] = []
+    class_names: list[str] = []
+    for sub in sorted(clean_root.iterdir(), key=lambda p: p.name):
+        if not sub.is_dir() or sub.name.startswith("_"):
+            continue
+        pngs = sorted(p for p in sub.iterdir() if p.is_file() and p.suffix.lower() == ".png")
+        if not pngs:
+            continue
+        cls_id = len(class_names)
+        class_names.append(sub.name)
+        for img_p in pngs:
+            arr = cv2.imdecode(np.fromfile(str(img_p), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if arr is None or arr.shape != (112, 112, 3):
+                continue
+            imgs_list.append(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
+            labels.append(cls_id)
+    npy_path = out_dir / f"{prefix}_uint8.npy"
+    meta_path = out_dir / f"{prefix}_meta.json"
+    np.save(npy_path, np.stack(imgs_list, axis=0).astype(np.uint8) if imgs_list else np.zeros((0, 112, 112, 3), dtype=np.uint8))
+    meta_path.write_text(
+        json.dumps(
+            {
+                "num_classes": len(class_names),
+                "num_images": len(imgs_list),
+                "class_names": class_names,
+                "labels": labels,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return len(class_names), len(imgs_list), npy_path
 
 
 def pack_safe_tar(clean_root: Path, tar_path: Path) -> tuple[int, int]:
@@ -490,14 +628,24 @@ def main() -> int:
         default=",".join(DEFAULT_PILOT_IDS),
         help="指定要清洗的老师 ID（逗号分隔，如 065,035,016,093,067）；传 all 则清洗全量",
     )
-    parser.add_argument("--target-k", type=int, default=50, help="每位老师 K-Means 多样性保留上限（建议 40~60）")
+    parser.add_argument("--target-k", type=int, default=50, help="每位老师 K-Means 多样性保留上限（建议 40~150）")
     parser.add_argument("--dbscan-eps", type=float, default=0.52, help="DBSCAN 余弦距离阈值")
-    parser.add_argument("--pack-tar", action="store_true", help="清洗后额外打包 data/packages/faces_dataset.tar")
+    parser.add_argument("--max-per-work", type=int, default=0, help="单部作品最多保留张数（V2 推荐 5；0 表示不限）")
+    parser.add_argument("--adaptive-cap", action="store_true", help="按有效作品数 W 自适应分档封顶（25/60/100/150）")
+    parser.add_argument("--anchor-source", type=str, default="", choices=["", "gallery"], help="高置信锚定源（V2 推荐 gallery）")
+    parser.add_argument("--min-det-score", type=float, default=0.76, help="候选充足时的最低人脸检测置信度（踢除网格遮挡/糊脸）")
+    parser.add_argument("--anchor-sim-min", type=float, default=0.50, help="与主簇中心的最低余弦相似度阈值")
+    parser.add_argument("--cand-root", type=str, default="", help="覆盖默认候选人脸目录")
+    parser.add_argument("--clean-root", type=str, default="", help="覆盖默认清洗输出目录（可用于负类目录物理隔离）")
+    parser.add_argument("--roster-csv", type=str, default="", help="可选名单 CSV：仅清洗名单内存在的 folder，防历史旧目录回流")
+    parser.add_argument("--html-name", type=str, default="check_dataset.html", help="输出的纯人头质检 HTML 文件名")
+    parser.add_argument("--pack-tar", action="store_true", help="清洗后额外打包安全 .tar")
+    parser.add_argument("--pack-npy", action="store_true", help="清洗后额外打包 uint8 .npy + meta.json")
     args = parser.parse_args()
 
     cfg = load_project_config()
-    cand_root = WORKSPACE / cfg["paths"].get("raw_faces_candidates_dir", "data/raw_faces_candidates")
-    clean_root = WORKSPACE / cfg["paths"]["raw_faces_clean_dir"]
+    cand_root = Path(args.cand_root) if args.cand_root else WORKSPACE / cfg["paths"].get("raw_faces_candidates_dir", "data/raw_faces_candidates")
+    clean_root = Path(args.clean_root) if args.clean_root else WORKSPACE / cfg["paths"]["raw_faces_clean_dir"]
     val_root = WORKSPACE / cfg["paths"]["val_hell_test_dir"]
     pkg_dir = WORKSPACE / cfg["paths"]["packages_dir"]
     clean_root.mkdir(parents=True, exist_ok=True)
@@ -506,6 +654,10 @@ def main() -> int:
     print(f"加载考卷防泄露清单: {len(val_sha_set)} 条哈希")
 
     cand_dirs = [d for d in sorted(cand_root.iterdir(), key=lambda p: p.name) if d.is_dir() and not d.name.startswith("_")]
+    if args.roster_csv:
+        from p1_common import load_roster as _load_roster_filter
+        allowed_folders = {r["folder"] for r in _load_roster_filter(Path(args.roster_csv))}
+        cand_dirs = [d for d in cand_dirs if d.name in allowed_folders]
     if args.teachers.strip().lower() != "all":
         wanted = {t.strip().zfill(3) if t.strip().isdigit() else t.strip() for t in args.teachers.split(",") if t.strip()}
         cand_dirs = [
@@ -527,6 +679,11 @@ def main() -> int:
             val_dhashes=val_dhashes,
             target_k=args.target_k,
             dbscan_eps=args.dbscan_eps,
+            max_per_work=args.max_per_work,
+            adaptive_cap=args.adaptive_cap,
+            anchor_source=args.anchor_source,
+            min_det_score=args.min_det_score,
+            anchor_sim_min=args.anchor_sim_min,
         )
         if res is not None:
             summaries.append(res)
@@ -541,7 +698,7 @@ def main() -> int:
         encoding="utf-8",
     )
 
-    html_path = generate_check_html(clean_root, summaries)
+    html_path = generate_check_html(clean_root, summaries, html_name=args.html_name)
     print("=" * 64)
     print(f"纯人头质检画廊已生成: {html_path}")
 
@@ -550,6 +707,11 @@ def main() -> int:
         t_cnt, f_cnt = pack_safe_tar(clean_root, tar_path)
         size_mb = tar_path.stat().st_size / (1024 * 1024)
         print(f"安全人脸包已生成: {tar_path} ({t_cnt} 位老师 / {f_cnt} 张 112x112 纯人脸 / {size_mb:.2f} MB)")
+
+    if args.pack_npy:
+        c_cnt, i_cnt, npy_path = pack_safe_npy(clean_root, pkg_dir)
+        size_mb = npy_path.stat().st_size / (1024 * 1024)
+        print(f"安全 NPY 包已生成: {npy_path} ({c_cnt} 类 / {i_cnt} 张 / {size_mb:.2f} MB)")
 
     return 0
 

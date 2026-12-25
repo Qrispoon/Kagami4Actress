@@ -1,0 +1,131 @@
+{
+  "exp_id": "V2_0_io_bench",
+  "round": "V2.0",
+  "config": {
+    "exp_id": "V2_0_io_bench",
+    "round": "V2.0",
+    "model": {
+      "arch": "ir101",
+      "embedding_dim": 512,
+      "pretrained_path": "models/adaface_ir101_webface12m/pretrained_model/model.pt"
+    },
+    "loss": {
+      "type": "subcenter_adaface",
+      "subcenter_k": 3,
+      "margin": 0.4,
+      "h": 0.333,
+      "scale": 64.0,
+      "t_alpha": 0.01,
+      "label_smoothing": 0.0
+    },
+    "train": {
+      "epochs": 1,
+      "warmup_head_epochs": 0,
+      "unfreeze_stage": "all",
+      "backbone_lr": 1e-05,
+      "output_layer_lr_mult": 2.0,
+      "head_lr": 0.0005,
+      "weight_decay": 0.0001,
+      "batch_size": 128,
+      "grad_clip": 5.0,
+      "amp": true,
+      "cudnn_benchmark": true,
+      "early_stop_patience": 7,
+      "min_unfreeze_epochs": 1,
+      "seed": 42
+    },
+    "data": {
+      "train_dir": "data/raw_faces_clean",
+      "val_ratio": 0.1,
+      "val_hard_seed": 2026,
+      "min_imgs_for_val": 5,
+      "sampler": "random",
+      "pk_p": 32,
+      "pk_k": 4,
+      "num_workers": 4,
+      "cache_mode": "ram",
+      "pack_dir": ""
+    },
+    "aug": {
+      "level": "medium"
+    },
+    "output": {
+      "dir": "experiments/cache/v2_0_bench"
+    }
+  },
+  "num_classes": 541,
+  "num_train": 21420,
+  "num_val": 2374,
+  "cache_mode": "disk",
+  "cache_info": {
+    "cache_mode": "disk",
+    "source": "image_dir",
+    "image_count": 23794,
+    "train_images": 21420,
+    "val_images": 2374,
+    "num_workers": 0,
+    "pin_memory": true,
+    "persistent_workers": false
+  },
+  "steps_per_epoch": 167,
+  "total_steps": 167,
+  "v1_r5_steps": 4175,
+  "steps_multiplier": 0.04,
+  "batch_size": 128,
+  "cudnn_benchmark": true,
+  "device": "cuda",
+  "gpu_name": "NVIDIA GeForce RTX 3080 Ti",
+  "gpu_total_mb": 12287.5,
+  "peak_vram_allocated_mb": 11063.6,
+  "peak_vram_reserved_mb": 12270.0,
+  "avg_train_img_per_s": 26.37,
+  "epoch0_val_top1": 99.87,
+  "epoch0_hard_top1": 66.47,
+  "epoch0_hard_gap": 0.0473,
+  "epoch0_select_score": 65.559,
+  "best_epoch": 1,
+  "best_val_top1": 99.79,
+  "best_val_top5": 100.0,
+  "best_hard_top1": 62.01,
+  "best_hard_top5": 79.06,
+  "best_hard_gap": 0.0389,
+  "best_select_score": 62.737,
+  "elapsed_sec": 1122.6,
+  "history": [
+    {
+      "epoch": 0,
+      "stage": "pretrained",
+      "loss": null,
+      "val_top1": 99.87,
+      "val_top5": 100.0,
+      "clean_gap": 0.2825,
+      "val_hard_top1": 66.47,
+      "val_hard_top5": 83.02,
+      "hard_gap": 0.0473,
+      "select_score": 65.559
+    },
+    {
+      "epoch": 1,
+      "stage": "all",
+      "steps": 167,
+      "seen_images": 21376,
+      "loss": 26.02131,
+      "val_top1": 99.79,
+      "val_top5": 100.0,
+      "clean_gap": 0.3155,
+      "val_hard_top1": 62.01,
+      "val_hard_top5": 79.06,
+      "hard_gap": 0.0389,
+      "select_score": 62.737,
+      "lrs": [
+        5e-07,
+        5e-07,
+        5e-07
+      ],
+      "train_sec": 810.55,
+      "eval_sec": 202.97,
+      "train_img_per_s": 26.37,
+      "sec": 1013.5
+    }
+  ]
+}

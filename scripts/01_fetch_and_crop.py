@@ -47,6 +47,7 @@ from p1_common import (  # noqa: E402
     load_roster,
     sha256_file,
 )
+from sources.swx_catalog_source import SwxClient  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True)
@@ -993,9 +994,12 @@ def process_frame_faces(
 
 
 def _download_image_bytes(url: str) -> tuple[str, bytes | None]:
+    req_headers = dict(HEADERS)
+    if "healertanker.com" in url:
+        req_headers["Referer"] = "https://manko.fun/"
     for attempt in range(2):
         try:
-            with httpx.Client(timeout=10.0, follow_redirects=True, headers=HEADERS) as c:
+            with httpx.Client(timeout=10.0, follow_redirects=True, headers=req_headers) as c:
                 resp = c.get(url)
                 if resp.status_code == 200 and len(resp.content) >= 8000:
                     return url, resp.content
@@ -1192,6 +1196,9 @@ def process_teacher(
     min_candidates: int,
     force: bool,
     topup: bool = False,
+    source_mode: str = "official",
+    swx_client: SwxClient | None = None,
+    swx_max_works: int = 24,
 ) -> dict[str, Any]:
     folder = row["folder"]
     teacher_dir = out_root / folder
@@ -1317,10 +1324,16 @@ def process_teacher(
                     max_candidates,
                 )
 
-        if topup:
-            # 增量补捞优先走 javtrailers.com + DMM CDN 精准补齐干净剧照与预览片
-            jt_works = fetch_javtrailers_works(client, variants, max_works, seen_codes)
-            for w in jt_works:
+        if source_mode in ("swx", "hybrid") and swx_client is not None:
+            # V2 SWX 800px 剧照优先通道（自动跳过 seen_codes 已有番号，跨年代均匀抽样）
+            swx_works = swx_client.fetch_works_for_pipeline(
+                variants,
+                limit=swx_max_works,
+                seen_codes=seen_codes,
+                max_pages=15,
+                client=client,
+            )
+            for w in swx_works:
                 if len(saved_records) >= max_candidates:
                     break
                 ck = _code_key(w["code"])
@@ -1329,6 +1342,22 @@ def process_teacher(
                 seen_codes.add(ck)
                 collected_works.append(w)
                 _ingest_work(w)
+
+        if source_mode == "swx":
+            pass
+        elif topup:
+            # 增量补捞优先走 javtrailers.com + DMM CDN 精准补齐干净剧照与预览片
+            if len(saved_records) < min_candidates:
+                jt_works = fetch_javtrailers_works(client, variants, max_works, seen_codes)
+                for w in jt_works:
+                    if len(saved_records) >= max_candidates:
+                        break
+                    ck = _code_key(w["code"])
+                    if ck in seen_codes:
+                        continue
+                    seen_codes.add(ck)
+                    collected_works.append(w)
+                    _ingest_work(w)
 
             if len(saved_records) < min_candidates:
                 for route in route_plan:
@@ -1506,16 +1535,42 @@ def main() -> int:
     parser.add_argument("--min-candidates", type=int, default=60, help="触发跨厂牌/av-wiki+FANZA 补抓的候选人脸阈值")
     parser.add_argument("--workers", type=int, default=3, help="并发采集的老师线程数（GPU 推理内部加锁串行）")
     parser.add_argument("--force", action="store_true", help="忽略 done.json 强制重采")
-    parser.add_argument("--topup", action="store_true", help="增量补捞模式：保留现有候选人脸，优先使用 JavTrailers+DMM 等路线补足至 min_candidates")
+    parser.add_argument("--topup", action="store_true", help="增量补捞模式：保留现有候选人脸，优先补足至 min_candidates")
+    parser.add_argument(
+        "--source-mode",
+        type=str,
+        choices=["official", "swx", "hybrid"],
+        default="official",
+        help="采源轨道：official（V1 官方）、swx（仅 manko.fun/SWX 剧照）、hybrid（SWX 剧照 + V1 官方预览双轨）",
+    )
+    parser.add_argument("--enable-swx", action="store_true", help="快捷开关：若未显式指定 source-mode，则启用 hybrid 双轨")
+    parser.add_argument("--swx-max-works", type=int, default=24, help="SWX 轨道每位老师跨年代抽样作品上限")
+    parser.add_argument("--plan-json", type=str, default="", help="可选分层采源计划 JSON，按老师 ID 覆盖 max_works/max_mp4s/max_candidates")
+    parser.add_argument("--roster-csv", type=str, default="", help="覆盖默认 data/roster.csv（可用于新增正类或负类名单）")
+    parser.add_argument("--output-root", type=str, default="", help="覆盖默认候选输出目录（如 data/raw_faces_distractors_candidates）")
     args = parser.parse_args()
 
+    source_mode = args.source_mode
+    if args.enable_swx and source_mode == "official":
+        source_mode = "hybrid"
+
     cfg = load_project_config()
-    out_root = WORKSPACE / cfg["paths"].get("raw_faces_candidates_dir", "data/raw_faces_candidates")
+    out_root = (
+        Path(args.output_root)
+        if args.output_root
+        else WORKSPACE / cfg["paths"].get("raw_faces_candidates_dir", "data/raw_faces_candidates")
+    )
     clean_root = WORKSPACE / cfg["paths"]["raw_faces_clean_dir"]
     val_root = WORKSPACE / cfg["paths"]["val_hell_test_dir"]
     out_root.mkdir(parents=True, exist_ok=True)
 
-    roster_rows = load_roster()
+    plan_overrides: dict[str, dict[str, Any]] = {}
+    if args.plan_json:
+        p_path = Path(args.plan_json)
+        if p_path.exists():
+            plan_overrides = json.loads(p_path.read_text(encoding="utf-8"))
+
+    roster_rows = load_roster(Path(args.roster_csv)) if args.roster_csv else load_roster()
     spec = args.teachers.strip()
     if spec.lower() == "all":
         selected_rows = roster_rows
@@ -1565,13 +1620,24 @@ def main() -> int:
 
     val_sha_set, val_dhashes = load_val_guard(val_root)
     print(f"已加载考卷防泄露守卫: {len(val_sha_set)} 条 SHA-256 / {len(val_dhashes)} 条 dHash")
-    print(f"初始化 InsightFace (CUDA) 并准备采集 {len(selected_rows)} 位老师 (workers={args.workers}, max_mp4s={args.max_mp4s})...")
+    print(
+        f"初始化 InsightFace (CUDA) 并准备采集 {len(selected_rows)} 位老师 "
+        f"(mode={source_mode}, workers={args.workers}, swx_max_works={args.swx_max_works}, max_mp4s={args.max_mp4s})..."
+    )
 
     face_app = load_face_app(det_size=(640, 640))
 
-    with httpx.Client(timeout=15.0, follow_redirects=True, headers=HEADERS) as client:
-        faleno_index = build_faleno_index(client)
-        print(f"已预加载 FALENO/DAHLIA 女优索引: {len(faleno_index)} 位")
+    swx_client: SwxClient | None = None
+    if source_mode in ("swx", "hybrid"):
+        swx_client = SwxClient()
+        swx_host = swx_client.connect()
+        print(f"SWX 适配器就绪，当前 API 节点: {swx_host}")
+
+    faleno_index: dict[str, list[tuple[str, str]]] = {}
+    if source_mode != "swx":
+        with httpx.Client(timeout=15.0, follow_redirects=True, headers=HEADERS) as client:
+            faleno_index = build_faleno_index(client)
+            print(f"已预加载 FALENO/DAHLIA 女优索引: {len(faleno_index)} 位")
 
     summary: list[dict[str, Any]] = []
     failed_log_path = out_root / "failed_teachers.jsonl"
@@ -1591,25 +1657,32 @@ def main() -> int:
             with failed_log_path.open("a", encoding="utf-8") as ff:
                 ff.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    def _row_kwargs(row: dict[str, str]) -> dict[str, Any]:
+        ov = plan_overrides.get(row["id"].strip().zfill(3)) or plan_overrides.get(row["folder"]) or {}
+        return {
+            "row": row,
+            "faleno_index": faleno_index,
+            "face_app": face_app,
+            "out_root": out_root,
+            "val_sha_set": val_sha_set,
+            "val_dhashes": val_dhashes,
+            "max_works": int(ov.get("max_works", args.max_works)),
+            "max_mp4s": int(ov.get("max_mp4s", args.max_mp4s)),
+            "frames_per_video": int(ov.get("frames_per_video", args.frames_per_video)),
+            "max_candidates": int(ov.get("max_candidates", args.max_candidates)),
+            "min_candidates": int(ov.get("min_candidates", args.min_candidates)),
+            "force": args.force,
+            "topup": args.topup,
+            "source_mode": source_mode,
+            "swx_client": swx_client,
+            "swx_max_works": int(ov.get("swx_max_works", args.swx_max_works)),
+        }
+
     if args.workers <= 1 or total_count <= 1:
         for row in selected_rows:
             folder_name = row["folder"]
             try:
-                res = process_teacher(
-                    row=row,
-                    faleno_index=faleno_index,
-                    face_app=face_app,
-                    out_root=out_root,
-                    val_sha_set=val_sha_set,
-                    val_dhashes=val_dhashes,
-                    max_works=args.max_works,
-                    max_mp4s=args.max_mp4s,
-                    frames_per_video=args.frames_per_video,
-                    max_candidates=args.max_candidates,
-                    min_candidates=args.min_candidates,
-                    force=args.force,
-                    topup=args.topup,
-                )
+                res = process_teacher(**_row_kwargs(row))
                 summary.append(res)
             except Exception as exc:
                 _record_failure(folder_name, exc)
@@ -1618,22 +1691,7 @@ def main() -> int:
     else:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futs = {
-                pool.submit(
-                    process_teacher,
-                    row=row,
-                    faleno_index=faleno_index,
-                    face_app=face_app,
-                    out_root=out_root,
-                    val_sha_set=val_sha_set,
-                    val_dhashes=val_dhashes,
-                    max_works=args.max_works,
-                    max_mp4s=args.max_mp4s,
-                    frames_per_video=args.frames_per_video,
-                    max_candidates=args.max_candidates,
-                    min_candidates=args.min_candidates,
-                    force=args.force,
-                    topup=args.topup,
-                ): row["folder"]
+                pool.submit(process_teacher, **_row_kwargs(row)): row["folder"]
                 for row in selected_rows
             }
             for fut in as_completed(futs):

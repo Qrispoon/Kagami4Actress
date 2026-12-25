@@ -79,35 +79,29 @@ MARGIN_ALPHA = 0.2
 
 # 默认兜底配置（正常情况下全部从 gallery_meta.json 的 ensemble_config 读取）
 DEFAULT_ENSEMBLE_CAL: dict[str, float] = {
-    "alpha": 0.2,
-    "green_tau": 0.4417,
-    "yellow_tau": 0.3515,
-    "red_below": 0.3515,
+    "alpha": 0.3,
+    "green_tau": 0.4276,
+    "yellow_tau": 0.3578,
+    "red_below": 0.3578,
 }
 DEFAULT_SINGLE_CAL: dict[str, float] = {
-    "alpha": 0.2,
-    "green_tau": 0.4533,
-    "yellow_tau": 0.3329,
-    "red_below": 0.3329,
+    "alpha": 0.0,
+    "green_tau": 0.3921,
+    "yellow_tau": 0.3327,
+    "red_below": 0.3327,
 }
 DEFAULT_MODEL_SPECS: list[dict[str, Any]] = [
     {
-        "alias": "05a",
-        "weight": 0.4,
-        "onnx_path": "models/onnx/kagami_r5_05a_fp16.onnx",
+        "alias": "k4",
+        "weight": 0.6,
+        "onnx_path": "models/onnx/kagami_v2_k4_fp16.onnx",
         "faiss_file": "all_teachers.faiss",
     },
     {
-        "alias": "05b",
+        "alias": "vrob",
         "weight": 0.4,
-        "onnx_path": "models/onnx/kagami_r5_05b_fp16.onnx",
-        "faiss_file": "all_teachers_05b.faiss",
-    },
-    {
-        "alias": "adaface_base",
-        "weight": 0.2,
-        "onnx_path": "models/onnx/kagami_adaface_base_fp16.onnx",
-        "faiss_file": "all_teachers_adaface_base.faiss",
+        "onnx_path": "models/onnx/kagami_v2_vrob_fp16.onnx",
+        "faiss_file": "all_teachers_vrob.faiss",
     },
 ]
 
@@ -627,9 +621,7 @@ class KagamiEngine:
         with self._lock:
             meta = self._read_meta()
             specs = self._resolve_model_specs(meta)
-            primary_spec = next(
-                (s for s in specs if str(s["alias"]) == "05a"), specs[0]
-            )
+            primary_spec = specs[0]
             primary_alias = str(primary_spec["alias"])
             if not Path(primary_spec["onnx_path"]).is_file():
                 raise FileNotFoundError(
@@ -649,19 +641,8 @@ class KagamiEngine:
                 ).is_file():
                     missing_aliases.append(str(spec["alias"]))
 
-            usable_aliases = {primary_alias} | {
-                str(s["alias"]) for s in specs if str(s["alias"]) not in missing_aliases
-            }
-            full_ensemble_config = {
-                "05a",
-                "05b",
-                "adaface_base",
-            }.issubset({str(s["alias"]) for s in specs})
-            ensemble_ready = (
-                full_ensemble_config
-                and not missing_aliases
-                and {"05a", "05b", "adaface_base"}.issubset(usable_aliases)
-            )
+            full_ensemble_config = len(specs) >= 2
+            ensemble_ready = full_ensemble_config and not missing_aliases
 
             old_handles = dict(self._handles)
             degraded = not ensemble_ready
@@ -670,10 +651,10 @@ class KagamiEngine:
                 if full_ensemble_config and missing_aliases:
                     degraded_note = (
                         f"附加模型缺失 ({', '.join(missing_aliases)})，"
-                        "已降级为单模 05a"
+                        f"已降级为单模 {primary_alias}"
                     )
                 elif not full_ensemble_config:
-                    degraded_note = "底库未配置完整三模，按单模 05a 运行"
+                    degraded_note = f"底库为单模配置，按单模 {primary_alias} 运行"
 
             # 主模型句柄一定需要
             primary_handle = self._make_handle(
@@ -748,13 +729,14 @@ class KagamiEngine:
                 else "CPUExecutionProvider"
             )
             active_handles = ensemble_handles if not degraded else [primary_handle]
+            w_str = "/".join(f"{h.weight:g}" for h in ensemble_handles)
             mode_status = (
-                "三模满配 (0.4/0.4/0.2)"
+                f"V2 双模满配 ({w_str})"
                 if not degraded
                 else (
-                    f"单模 05a（已降级：{degraded_note}）"
+                    f"单模 {primary_alias}（已降级：{degraded_note}）"
                     if degraded_note
-                    else "单模 05a"
+                    else f"单模 {primary_alias}"
                 )
             )
 
@@ -1423,7 +1405,7 @@ class DesktopApp:
         ).pack(side="left", padx=(0, 4))
         self._mode_btn_ensemble = tk.Button(
             mode_frame,
-            text="三模满配 (0.4/0.4/0.2)",
+            text="V2 双模满配 (0.6/0.4)",
             command=lambda: self._set_mode("ensemble"),
             font=self._fonts["small_bold"],
             bd=0,
@@ -1434,7 +1416,7 @@ class DesktopApp:
         self._mode_btn_ensemble.pack(side="left", padx=2)
         self._mode_btn_single = tk.Button(
             mode_frame,
-            text="单模极速 (05a)",
+            text="V2 单模极速 (k4)",
             command=lambda: self._set_mode("single"),
             font=self._fonts["small_bold"],
             bd=0,

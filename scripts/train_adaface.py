@@ -11,6 +11,7 @@ import random
 import sys
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -31,6 +32,14 @@ if str(SCRIPT_DIR) not in sys.path:
 import adaface_backbone  # noqa: E402
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+# V2.0 打包数据约定：images_uint8.npy = (N, 112, 112, 3) uint8 BGR；labels.npy = (N,) int。
+# meta 里提供与标签下标严格一致的 class_names 列表；V2.1 的 --pack-npy 将按此契约产出。
+PACK_IMAGE_CANDIDATES = ("images_uint8.npy", "faces_v2_uint8.npy")
+PACK_LABEL_CANDIDATES = ("labels.npy", "labels_v2.npy")
+PACK_META_CANDIDATES = ("meta_v2.json", "pack_meta.json", "classes.json")
+V1_R5_TOTAL_STEPS = 4175
+CACHE_MODES = ("disk", "ram", "mmap")
 
 # IResNet-101 body 共有 49 个残差块（Stage 1: 3, Stage 2: 13, Stage 3: 30, Stage 4: 3）
 IR101_STAGE_STARTS = {
@@ -72,6 +81,21 @@ AUG_PRESETS: dict[str, dict[str, float]] = {
         "contrast": 0.24,
         "saturation": 0.22,
     },
+    # V2.2 新增：针对真实视频截图退化（色度子采样、轻度运动/失焦模糊、轻微噪点与色温偏移），
+    # 参数区间刻意与 Track B 极限五维破坏错开，严防背题
+    "video_robust": {
+        "color_p": 0.70,
+        "downscale_p": 0.45,
+        "blur_p": 0.30,
+        "jpeg_p": 0.48,
+        "cutout_p": 0.25,
+        "gamma_wb_p": 0.35,
+        "chroma_p": 0.35,
+        "noise_p": 0.30,
+        "brightness": 0.18,
+        "contrast": 0.18,
+        "saturation": 0.16,
+    },
 }
 
 TRAIN_LOG_FIELDS = [
@@ -102,6 +126,12 @@ TRAIN_LOG_FIELDS = [
     "ckpt_path",
     "last_ckpt_path",
     "timestamp",
+    "cache_mode",
+    "steps_per_epoch",
+    "total_steps",
+    "avg_train_img_per_s",
+    "peak_vram_allocated_mb",
+    "cudnn_benchmark",
 ]
 
 
@@ -198,6 +228,54 @@ class FaceTrainAugmentor:
         out[y0 : y0 + rh, x0 : x0 + rw] = mean_val
         return out
 
+    @staticmethod
+    def _mild_gamma_wb(bgr: np.ndarray) -> np.ndarray:
+        """轻度色温与伽马偏移（模拟室内暖黄/冷白光，不碰 Track B 极端曝光）。"""
+        gamma = random.uniform(0.82, 1.22)
+        inv = 1.0 / gamma
+        lut = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** inv) * 255.0, 0, 255).astype(np.uint8)
+        out = cv2.LUT(bgr, lut).astype(np.float32)
+        gains = np.array([random.uniform(0.90, 1.10), random.uniform(0.95, 1.05), random.uniform(0.90, 1.10)], dtype=np.float32)
+        return np.clip(out * gains[None, None, :], 0, 255).astype(np.uint8)
+
+    @staticmethod
+    def _mild_chroma_subsample(bgr: np.ndarray) -> np.ndarray:
+        """模拟视频 YUV 4:2:0 色度子采样与轻微压缩涂抹。"""
+        ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb)
+        h, w = ycrcb.shape[:2]
+        small_cr = cv2.resize(ycrcb[:, :, 1], (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+        small_cb = cv2.resize(ycrcb[:, :, 2], (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+        ycrcb[:, :, 1] = cv2.resize(small_cr, (w, h), interpolation=cv2.INTER_LINEAR)
+        ycrcb[:, :, 2] = cv2.resize(small_cb, (w, h), interpolation=cv2.INTER_LINEAR)
+        return cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2BGR)
+
+    @staticmethod
+    def _mild_sensor_noise(bgr: np.ndarray) -> np.ndarray:
+        """轻微视频传感器颗粒噪点（sigma=2~6）。"""
+        sigma = random.uniform(2.0, 6.0)
+        noise = np.random.normal(0.0, sigma, bgr.shape).astype(np.float32)
+        return np.clip(bgr.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+    @staticmethod
+    def _video_downscale(bgr: np.ndarray) -> np.ndarray:
+        """视频流下采样（26–68px，仍与 Track B 的 12–19px 极限马赛克保持安全间隔）。"""
+        h, w = bgr.shape[:2]
+        side = random.randint(26, 68)
+        small = cv2.resize(bgr, (side, side), interpolation=cv2.INTER_AREA)
+        interp = cv2.INTER_LINEAR if random.random() < 0.7 else cv2.INTER_CUBIC
+        return cv2.resize(small, (w, h), interpolation=interp)
+
+    @staticmethod
+    def _video_jpeg(bgr: np.ndarray) -> np.ndarray:
+        """视频码率风格 JPEG 压缩（Q28–78，与 Track B Q10–20 错开）。"""
+        quality = random.randint(28, 78)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, format="JPEG", quality=quality)
+        buf.seek(0)
+        dec = np.asarray(Image.open(buf).convert("RGB"))
+        return cv2.cvtColor(dec, cv2.COLOR_RGB2BGR)
+
     def __call__(self, bgr: np.ndarray, idx: int = 0) -> torch.Tensor:
         out = bgr
         if out.shape[:2] != (112, 112):
@@ -209,12 +287,26 @@ class FaceTrainAugmentor:
 
         if random.random() < self.p["color_p"]:
             out = self._color_jitter(out)
-        if random.random() < self.p["downscale_p"]:
-            out = self._mild_downscale(out)
-        if random.random() < self.p["blur_p"]:
-            out = self._mild_gaussian_blur(out)
-        if random.random() < self.p["jpeg_p"]:
-            out = self._mild_jpeg(out)
+        if self.level == "video_robust":
+            if random.random() < self.p.get("gamma_wb_p", 0.35):
+                out = self._mild_gamma_wb(out)
+            if random.random() < self.p.get("chroma_p", 0.35):
+                out = self._mild_chroma_subsample(out)
+            if random.random() < self.p["downscale_p"]:
+                out = self._video_downscale(out)
+            if random.random() < self.p["blur_p"]:
+                out = self._mild_gaussian_blur(out)
+            if random.random() < self.p.get("noise_p", 0.30):
+                out = self._mild_sensor_noise(out)
+            if random.random() < self.p["jpeg_p"]:
+                out = self._video_jpeg(out)
+        else:
+            if random.random() < self.p["downscale_p"]:
+                out = self._mild_downscale(out)
+            if random.random() < self.p["blur_p"]:
+                out = self._mild_gaussian_blur(out)
+            if random.random() < self.p["jpeg_p"]:
+                out = self._mild_jpeg(out)
         if random.random() < self.p["cutout_p"]:
             out = self._small_cutout(out)
 
@@ -276,8 +368,21 @@ class DeterministicHardValAugmentor:
         return bgr_to_normalized_tensor(out)
 
 
+def prepare_bgr_sample(
+    bgr: np.ndarray,
+    augmentor: FaceTrainAugmentor | DeterministicHardValAugmentor | None,
+    idx: int = 0,
+) -> torch.Tensor:
+    """统一 disk / RAM / mmap 三种缓存路径的预处理，确保同一张图得到完全一致的张量。"""
+    if augmentor is not None:
+        return augmentor(bgr, idx=idx)
+    if bgr.shape[:2] != (112, 112):
+        bgr = cv2.resize(bgr, (112, 112), interpolation=cv2.INTER_LINEAR)
+    return bgr_to_normalized_tensor(bgr)
+
+
 class FaceDataset(Dataset):
-    """通用人脸数据集：传入 augmentor 时执行对应增强，否则走干净 RGB 归一化。"""
+    """磁盘逐图读取数据集：传入 augmentor 时执行对应增强，否则走干净 RGB 归一化。"""
 
     def __init__(
         self,
@@ -293,13 +398,54 @@ class FaceDataset(Dataset):
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
         path, label = self.items[idx]
         bgr = imread_unicode(path)
-        if self.augmentor is not None:
-            tensor = self.augmentor(bgr, idx=idx)
-        else:
-            if bgr.shape[:2] != (112, 112):
-                bgr = cv2.resize(bgr, (112, 112), interpolation=cv2.INTER_LINEAR)
-            tensor = bgr_to_normalized_tensor(bgr)
-        return tensor, label
+        return prepare_bgr_sample(bgr, self.augmentor, idx=idx), label
+
+
+class CachedFaceDataset(Dataset):
+    """RAM / mmap 缓存数据集：只持有索引，图像可来自常驻数组或按路径懒加载的 memmap。
+
+    mmap 模式在 worker 内部首次访问时才打开映射，避免 Windows spawn / 多进程 pickle
+    把整块 3~4 GB 数组复制到每个 worker；RAM 模式在 Windows/macOS 会由主流程强制
+    num_workers=0，Linux/Colab 则依赖 fork 的写时复制共享。
+    """
+
+    def __init__(
+        self,
+        indices: np.ndarray,
+        labels: np.ndarray,
+        label_remap: np.ndarray | None = None,
+        images: np.ndarray | None = None,
+        images_path: Path | None = None,
+        augmentor: FaceTrainAugmentor | DeterministicHardValAugmentor | None = None,
+    ) -> None:
+        if images is None and images_path is None:
+            raise ValueError("CachedFaceDataset 需要 images 或 images_path 之一")
+        self.indices = np.asarray(indices, dtype=np.int64)
+        self.labels = np.asarray(labels)
+        self.label_remap = label_remap
+        self.augmentor = augmentor
+        self._images = images
+        self._images_path = str(images_path) if images_path is not None else None
+
+    def _get_images(self) -> np.ndarray:
+        if self._images is None:
+            if self._images_path is None:
+                raise RuntimeError("缓存图像路径缺失")
+            self._images = np.load(self._images_path, mmap_mode="r", allow_pickle=False)
+        return self._images
+
+    def __len__(self) -> int:
+        return int(len(self.indices))
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
+        image_idx = int(self.indices[idx])
+        bgr = np.asarray(self._get_images()[image_idx])
+        label = int(self.labels[image_idx])
+        if self.label_remap is not None:
+            label = int(self.label_remap[label])
+            if label < 0:
+                raise IndexError(f"样本 {image_idx} 的原始类别未包含在当前训练集类别映射中")
+        return prepare_bgr_sample(bgr, self.augmentor, idx=idx), label
 
 
 class PKClassSampler(Sampler[int]):
@@ -356,21 +502,109 @@ class PKClassSampler(Sampler[int]):
         return iter(selected_indices)
 
 
+class SqrtClassSampler(Sampler[int]):
+    """V2.2 平方根类别均衡采样器：按 class_count^power (默认 0.5) 分配采样权重。
+
+    既缓解大类/长尾极端不均衡，又避免 PK 采样对极少图类别过度重复导致的过拟合；
+    每轮样本总量严格等于 len(labels)，确保与 random 采样的总步数完全对齐。
+    """
+
+    def __init__(
+        self,
+        labels: list[int],
+        power: float = 0.5,
+        seed: int = 42,
+    ) -> None:
+        self.labels = labels
+        self.power = float(power)
+        self.seed = int(seed)
+        self.epoch = 0
+        self.total_size = len(labels)
+
+        self.class_to_indices: dict[int, np.ndarray] = {}
+        tmp: dict[int, list[int]] = defaultdict(list)
+        for idx, lbl in enumerate(labels):
+            tmp[int(lbl)].append(idx)
+        self.classes = sorted(tmp.keys())
+        counts = np.array([len(tmp[c]) for c in self.classes], dtype=np.float64)
+        for c in self.classes:
+            self.class_to_indices[c] = np.asarray(tmp[c], dtype=np.int64)
+        weights = np.power(np.maximum(counts, 1.0), self.power)
+        self.class_probs = weights / weights.sum()
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+    def __len__(self) -> int:
+        return self.total_size
+
+    def __iter__(self) -> Iterator[int]:
+        rng = np.random.default_rng(self.seed + self.epoch)
+        # 先按 sqrt 概率抽取每类本轮配额，再从类内无放回/循环抽取样本，最后全局打乱
+        alloc = rng.multinomial(self.total_size, self.class_probs)
+        selected: list[int] = []
+        for cls_id, k in zip(self.classes, alloc):
+            k_int = int(k)
+            if k_int <= 0:
+                continue
+            pool = self.class_to_indices[cls_id]
+            n = len(pool)
+            if k_int <= n:
+                picked = rng.choice(pool, size=k_int, replace=False)
+            else:
+                # 尽量先全覆盖，再随机补足余数，减少同图连抽
+                reps = k_int // n
+                rem = k_int % n
+                chunks = [rng.permutation(pool) for _ in range(reps)]
+                if rem > 0:
+                    chunks.append(rng.choice(pool, size=rem, replace=False))
+                picked = np.concatenate(chunks)
+            selected.extend(int(i) for i in picked)
+        rng.shuffle(selected)
+        return iter(selected)
+
+
+def split_positions(
+    n: int,
+    rng: random.Random,
+    val_ratio: float,
+    min_imgs_for_val: int,
+) -> tuple[list[int], list[int], bool]:
+    """按 V1 完全一致的规则切分单类位置，供磁盘目录和打包数组共用，保证两者切分可复现。"""
+    positions = list(range(n))
+    rng.shuffle(positions)
+    if n >= min_imgs_for_val and val_ratio > 0:
+        n_val = max(1, int(round(n * val_ratio)))
+        # 确保训练集至少保留 4 张（若只有 5 张则 4 train / 1 val）
+        n_val = min(n_val, n - 4)
+        if n_val > 0:
+            return positions[n_val:], positions[:n_val], False
+    return positions, [], True
+
+
 def scan_and_split_dataset(
     data_dir: Path,
     val_ratio: float = 0.10,
     min_imgs_for_val: int = 5,
     seed: int = 42,
     smoke_classes: int = 0,
+    extra_negative_dirs: list[Path] | None = None,
 ) -> tuple[list[str], list[tuple[Path, int]], list[tuple[Path, int]]]:
-    """确定性切分内部 Train/Val，保护少图老师（<5 张全进训练集，防止类别缺失）。"""
+    """确定性切分内部 Train/Val，支持额外负类护盾目录（extra_negative_dirs），保护少图老师。"""
     if not data_dir.exists():
         raise FileNotFoundError(f"训练数据目录不存在: {data_dir}")
 
-    teacher_dirs = [
-        d for d in sorted(data_dir.iterdir(), key=lambda p: p.name)
+    teacher_dirs: list[tuple[Path, bool]] = [
+        (d, False)
+        for d in sorted(data_dir.iterdir(), key=lambda p: p.name)
         if d.is_dir() and not d.name.startswith("_")
     ]
+    for neg_dir in extra_negative_dirs or []:
+        if not neg_dir.exists():
+            raise FileNotFoundError(f"额外负类目录不存在: {neg_dir}")
+        for d in sorted(neg_dir.iterdir(), key=lambda p: p.name):
+            if d.is_dir() and not d.name.startswith("_"):
+                teacher_dirs.append((d, True))
     if smoke_classes > 0:
         teacher_dirs = teacher_dirs[:smoke_classes]
 
@@ -379,44 +613,420 @@ def scan_and_split_dataset(
     train_items: list[tuple[Path, int]] = []
     val_items: list[tuple[Path, int]] = []
     low_shot_protected = 0
+    neg_count = 0
 
-    for d in teacher_dirs:
+    for d, is_neg in teacher_dirs:
         imgs = sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
         if not imgs:
             continue
         cls_idx = len(class_names)
         class_names.append(d.name)
+        if is_neg:
+            neg_count += 1
 
-        shuffled = imgs.copy()
-        rng.shuffle(shuffled)
-        n = len(shuffled)
-        if n >= min_imgs_for_val and val_ratio > 0:
-            n_val = max(1, int(round(n * val_ratio)))
-            # 确保训练集至少保留 4 张（若只有 5 张则 4 train / 1 val）
-            n_val = min(n_val, n - 4)
-            if n_val > 0:
-                val_part = shuffled[:n_val]
-                train_part = shuffled[n_val:]
-            else:
-                val_part = []
-                train_part = shuffled
-                low_shot_protected += 1
-        else:
-            val_part = []
-            train_part = shuffled
+        train_pos, val_pos, protected = split_positions(
+            len(imgs), rng, val_ratio=val_ratio, min_imgs_for_val=min_imgs_for_val
+        )
+        if protected:
             low_shot_protected += 1
-
-        train_items.extend((p, cls_idx) for p in train_part)
-        val_items.extend((p, cls_idx) for p in val_part)
+        train_items.extend((imgs[i], cls_idx) for i in train_pos)
+        val_items.extend((imgs[i], cls_idx) for i in val_pos)
 
     if not class_names:
         raise RuntimeError(f"目录 {data_dir} 中未找到有效老师图片子目录")
 
     print(
-        f"[数据切分] 共 {len(class_names)} 位老师 | 训练集 {len(train_items)} 张 | "
+        f"[数据切分] 共 {len(class_names)} 类 (含额外负类={neg_count}) | 训练集 {len(train_items)} 张 | "
         f"内部验证集 {len(val_items)} 张 | 少图全保留训练集={low_shot_protected} 位"
     )
     return class_names, train_items, val_items
+
+
+def _first_existing(directory: Path, names: tuple[str, ...]) -> Path | None:
+    for name in names:
+        p = directory / name
+        if p.is_file():
+            return p
+    return None
+
+
+def resolve_pack_files(pack_dir: Path) -> tuple[Path, Path, Path]:
+    """定位一个 V2 训练包：images_uint8.npy / labels.npy / meta_v2.json（兼容别名）。"""
+    if not pack_dir.exists() or not pack_dir.is_dir():
+        raise FileNotFoundError(f"打包数据目录不存在: {pack_dir}")
+    images_path = _first_existing(pack_dir, PACK_IMAGE_CANDIDATES)
+    labels_path = _first_existing(pack_dir, PACK_LABEL_CANDIDATES)
+    meta_path = _first_existing(pack_dir, PACK_META_CANDIDATES)
+    if images_path is None:
+        raise FileNotFoundError(
+            f"{pack_dir} 缺少纯人脸数组（接受 {PACK_IMAGE_CANDIDATES}）"
+        )
+    if labels_path is None:
+        raise FileNotFoundError(f"{pack_dir} 缺少标签数组（接受 {PACK_LABEL_CANDIDATES}）")
+    if meta_path is None:
+        raise FileNotFoundError(f"{pack_dir} 缺少元数据文件（接受 {PACK_META_CANDIDATES}）")
+    return images_path, labels_path, meta_path
+
+
+def load_pack_class_names(meta_path: Path) -> list[str]:
+    """解析 meta 中的类别列表；支持 class_names / classes 两种键名。"""
+    raw = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    candidates = raw.get("class_names") if isinstance(raw, dict) else None
+    if candidates is None and isinstance(raw, dict):
+        candidates = raw.get("classes")
+    if not isinstance(candidates, list) or not candidates:
+        raise ValueError(f"{meta_path} 必须包含非空 class_names（或 classes）列表")
+    names: list[str] = []
+    for item in candidates:
+        if isinstance(item, str):
+            name = item
+        elif isinstance(item, dict):
+            name = item.get("name") or item.get("class_name")
+        else:
+            name = None
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{meta_path} 中存在无法解析的类别条目: {item!r}")
+        names.append(name)
+    if len(set(names)) != len(names):
+        raise ValueError(f"{meta_path} 的类别名存在重复")
+    return names
+
+
+def load_packed_data(
+    pack_dir: Path,
+    cache_mode: str,
+) -> tuple[np.ndarray, np.ndarray, list[str], Path, dict[str, Any]]:
+    """读取 V2 打包数组；ram 全量载入内存，mmap 只做只读映射。"""
+    images_path, labels_path, meta_path = resolve_pack_files(pack_dir)
+    t0 = time.perf_counter()
+    labels = np.load(labels_path, allow_pickle=False)
+    labels = np.asarray(labels).reshape(-1)
+    if labels.dtype.kind not in "iu":
+        raise ValueError(f"标签数组必须是整数类型，实际 dtype={labels.dtype}")
+    if labels.size == 0:
+        raise ValueError(f"打包数据为空: {labels_path}")
+    labels = labels.astype(np.int64, copy=False)
+
+    if cache_mode == "ram":
+        images = np.load(images_path, allow_pickle=False)
+        loaded_mode = "ram"
+    else:
+        images = np.load(images_path, mmap_mode="r", allow_pickle=False)
+        loaded_mode = "mmap"
+    if images.dtype != np.uint8:
+        raise ValueError(f"纯人脸数组必须是 uint8，实际 dtype={images.dtype}（禁止隐式转储丢精度）")
+    if images.ndim != 4 or images.shape[1:] != (112, 112, 3):
+        raise ValueError(f"纯人脸数组形状必须为 (N,112,112,3)，实际 {images.shape}")
+    if len(images) != len(labels):
+        raise ValueError(f"图像数 {len(images)} 与标签数 {len(labels)} 不一致")
+    class_names = load_pack_class_names(meta_path)
+    raw_meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    raw_neg = raw_meta.get("class_is_negative") if isinstance(raw_meta, dict) else None
+    class_is_negative = (
+        [bool(x) for x in raw_neg]
+        if isinstance(raw_neg, list) and len(raw_neg) == len(class_names)
+        else [False] * len(class_names)
+    )
+    if int(labels.min()) < 0 or int(labels.max()) >= len(class_names):
+        raise ValueError(
+            f"标签范围 [{int(labels.min())}, {int(labels.max())}] 超出类别数 {len(class_names)}"
+        )
+    info = {
+        "source": "npy_pack",
+        "pack_dir": str(pack_dir.resolve()),
+        "images_path": str(images_path.resolve()),
+        "loaded_mode": loaded_mode,
+        "image_array_mb": round(images.nbytes / 1024**2, 2),
+        "load_sec": round(time.perf_counter() - t0, 3),
+        "class_is_negative": class_is_negative,
+    }
+    return images, labels, class_names, images_path, info
+
+
+def scan_and_split_packed_dataset(
+    labels: np.ndarray,
+    class_names: list[str],
+    val_ratio: float = 0.10,
+    min_imgs_for_val: int = 5,
+    seed: int = 42,
+    smoke_classes: int = 0,
+    class_is_negative: list[bool] | None = None,
+    use_negatives: bool = True,
+) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray | None]:
+    """对打包数组做与目录版一致的确定性切分；支持 use_negatives=False 剔除负类护盾做消融。"""
+    labels = np.asarray(labels).reshape(-1)
+    total_classes = len(class_names)
+    if total_classes == 0:
+        raise ValueError("类别列表为空")
+
+    neg_flags = class_is_negative if (class_is_negative and len(class_is_negative) == total_classes) else [False] * total_classes
+    active_orig_ids = [
+        c for c in range(total_classes)
+        if use_negatives or not neg_flags[c]
+    ]
+    if smoke_classes > 0:
+        active_orig_ids = active_orig_ids[:smoke_classes]
+    active_set = set(active_orig_ids)
+
+    members_by_class: dict[int, list[int]] = defaultdict(list)
+    for idx, lbl in enumerate(labels):
+        lbl_int = int(lbl)
+        if lbl_int in active_set:
+            members_by_class[lbl_int].append(idx)
+
+    rng = random.Random(seed)
+    train_indices: list[int] = []
+    val_indices: list[int] = []
+    low_shot_protected = 0
+    selected_names: list[str] = []
+    for cls_idx in active_orig_ids:
+        members = members_by_class.get(cls_idx, [])
+        if not members:
+            raise RuntimeError(f"类别 {class_names[cls_idx]} 在打包标签中没有样本")
+        selected_names.append(class_names[cls_idx])
+        train_pos, val_pos, protected = split_positions(
+            len(members), rng, val_ratio=val_ratio, min_imgs_for_val=min_imgs_for_val
+        )
+        if protected:
+            low_shot_protected += 1
+        train_indices.extend(members[i] for i in train_pos)
+        val_indices.extend(members[i] for i in val_pos)
+
+    label_remap: np.ndarray | None = None
+    if active_orig_ids != list(range(total_classes)):
+        label_remap = np.full(total_classes, -1, dtype=np.int64)
+        for new_id, orig_id in enumerate(active_orig_ids):
+            label_remap[orig_id] = new_id
+
+    neg_kept = sum(1 for c in active_orig_ids if neg_flags[c])
+    print(
+        f"[数据切分] 共 {len(selected_names)} 类 (正类={len(selected_names) - neg_kept}, 负类护盾={neg_kept}) | "
+        f"训练集 {len(train_indices)} 张 | 内部验证集 {len(val_indices)} 张 | "
+        f"少图全保留训练集={low_shot_protected} 位 | 来源=打包数组"
+    )
+    return (
+        selected_names,
+        np.asarray(train_indices, dtype=np.int64),
+        np.asarray(val_indices, dtype=np.int64),
+        label_remap,
+    )
+
+
+def preload_image_files(items: list[tuple[Path, int]]) -> tuple[np.ndarray, np.ndarray]:
+    """把磁盘小图一次性解码为 (N,112,112,3) uint8 BGR 常驻数组，彻底消除每轮小文件 I/O。"""
+    count = len(items)
+    if count == 0:
+        raise RuntimeError("没有可预载的训练/验证图片")
+    images = np.empty((count, 112, 112, 3), dtype=np.uint8)
+    labels = np.empty((count,), dtype=np.int64)
+    t0 = time.perf_counter()
+    try:
+        for i, (path, label) in enumerate(items):
+            bgr = imread_unicode(path)
+            if bgr.shape[:2] != (112, 112):
+                bgr = cv2.resize(bgr, (112, 112), interpolation=cv2.INTER_LINEAR)
+            images[i] = bgr
+            labels[i] = label
+            if (i + 1) % 5000 == 0:
+                print(f"  [RAM 预载] {i + 1}/{count} 张 ...")
+    except MemoryError as exc:
+        raise RuntimeError(
+            f"RAM 预载失败（约 {count * 112 * 112 * 3 / 1024**3:.2f} GiB）："
+            "请改用 cache_mode=mmap 或 disk。"
+        ) from exc
+    print(
+        f"[RAM 预载] {count} 张 | {images.nbytes / 1024**2:.1f} MiB | "
+        f"耗时 {time.perf_counter() - t0:.1f}s"
+    )
+    return images, labels
+
+
+@dataclass
+class FaceDataBundle:
+    """训练/验证数据统一入口：disk 走文件路径，ram/mmap 走常驻或映射数组。"""
+
+    class_names: list[str]
+    cache_mode: str
+    cache_info: dict[str, Any]
+    train_items: list[tuple[Path, int]] | None = None
+    val_items: list[tuple[Path, int]] | None = None
+    images: np.ndarray | None = None
+    images_path: Path | None = None
+    labels: np.ndarray | None = None
+    label_remap: np.ndarray | None = None
+    train_indices: np.ndarray | None = None
+    val_indices: np.ndarray | None = None
+
+    @property
+    def train_size(self) -> int:
+        if self.cache_mode == "disk":
+            return len(self.train_items or [])
+        return int(len(self.train_indices)) if self.train_indices is not None else 0
+
+    @property
+    def val_size(self) -> int:
+        if self.cache_mode == "disk":
+            return len(self.val_items or [])
+        return int(len(self.val_indices)) if self.val_indices is not None else 0
+
+    def train_labels(self) -> list[int]:
+        if self.cache_mode == "disk":
+            return [label for _, label in (self.train_items or [])]
+        if self.labels is None or self.train_indices is None:
+            raise RuntimeError("打包数据集缺少 labels/train_indices")
+        if self.label_remap is None:
+            return [int(self.labels[int(i)]) for i in self.train_indices]
+        return [int(self.label_remap[int(self.labels[int(i)])]) for i in self.train_indices]
+
+    def _make_dataset(
+        self,
+        indices: np.ndarray | None,
+        items: list[tuple[Path, int]] | None,
+        augmentor: FaceTrainAugmentor | DeterministicHardValAugmentor | None,
+    ) -> Dataset:
+        if self.cache_mode == "disk":
+            return FaceDataset(items or [], augmentor=augmentor)
+        if indices is None:
+            raise RuntimeError("打包数据集缺少索引")
+        return CachedFaceDataset(
+            indices=indices,
+            labels=self.labels if self.labels is not None else np.empty(0, dtype=np.int64),
+            label_remap=self.label_remap,
+            images=self.images,
+            images_path=self.images_path,
+            augmentor=augmentor,
+        )
+
+    def make_train_dataset(
+        self, augmentor: FaceTrainAugmentor | DeterministicHardValAugmentor | None = None
+    ) -> Dataset:
+        return self._make_dataset(self.train_indices, self.train_items, augmentor)
+
+    def make_val_dataset(
+        self, augmentor: FaceTrainAugmentor | DeterministicHardValAugmentor | None = None
+    ) -> Dataset:
+        return self._make_dataset(self.val_indices, self.val_items, augmentor)
+
+
+def build_face_data(
+    data_dir: Path,
+    data_cfg: dict[str, Any],
+    cache_mode: str,
+    pack_dir: Path | None,
+    smoke_classes: int,
+    seed: int,
+) -> FaceDataBundle:
+    """按 cache_mode 建立数据源；disk/ram 可用图像目录，mmap 必须提供 pack_dir。"""
+    mode = cache_mode.strip().lower()
+    if mode not in CACHE_MODES:
+        raise ValueError(f"未知 data.cache_mode={cache_mode!r}，可选 {CACHE_MODES}")
+    val_ratio = float(data_cfg.get("val_ratio", 0.10))
+    min_imgs_for_val = int(data_cfg.get("min_imgs_for_val", 5))
+
+    if pack_dir is not None and mode == "disk":
+        raise ValueError("cache_mode=disk 表示逐图读取目录，不能同时指定 pack_dir；打包数据请用 ram/mmap")
+    if mode == "mmap" and pack_dir is None:
+        raise ValueError("cache_mode=mmap 必须提供 data.pack_dir（或 --pack-dir）")
+
+    use_negatives = bool(data_cfg.get("use_negatives", True))
+    raw_extra_neg = data_cfg.get("extra_negative_dirs") or []
+    extra_negative_dirs = [Path(p) for p in raw_extra_neg if str(p).strip()] if use_negatives else []
+
+    if pack_dir is not None:
+        images, labels, all_class_names, images_path, pack_info = load_packed_data(pack_dir, mode)
+        class_is_negative = pack_info.pop("class_is_negative", None)
+        class_names, train_indices, val_indices, label_remap = scan_and_split_packed_dataset(
+            labels=labels,
+            class_names=all_class_names,
+            val_ratio=val_ratio,
+            min_imgs_for_val=min_imgs_for_val,
+            seed=seed,
+            smoke_classes=smoke_classes,
+            class_is_negative=class_is_negative,
+            use_negatives=use_negatives,
+        )
+        cache_info = {
+            "cache_mode": mode,
+            **pack_info,
+            "use_negatives": use_negatives,
+            "image_count": int(len(train_indices) + len(val_indices)),
+            "train_images": int(len(train_indices)),
+            "val_images": int(len(val_indices)),
+        }
+        print(
+            f"[缓存] mode={mode} | source=npy_pack | use_negatives={use_negatives} | "
+            f"有效图像={len(train_indices) + len(val_indices)} 张 | "
+            f"数组={images.nbytes / 1024**2:.1f} MiB | pack={pack_dir}"
+        )
+        return FaceDataBundle(
+            class_names=class_names,
+            cache_mode=mode,
+            cache_info=cache_info,
+            images=images,
+            images_path=images_path,
+            labels=labels,
+            label_remap=label_remap,
+            train_indices=train_indices,
+            val_indices=val_indices,
+        )
+
+    class_names, train_items, val_items = scan_and_split_dataset(
+        data_dir=data_dir,
+        val_ratio=val_ratio,
+        min_imgs_for_val=min_imgs_for_val,
+        seed=seed,
+        smoke_classes=smoke_classes,
+        extra_negative_dirs=extra_negative_dirs,
+    )
+    if mode == "mmap":
+        raise ValueError("cache_mode=mmap 必须提供 data.pack_dir（或 --pack-dir）")
+    if mode == "disk":
+        cache_info = {
+            "cache_mode": "disk",
+            "source": "image_dir",
+            "image_count": len(train_items) + len(val_items),
+            "train_images": len(train_items),
+            "val_images": len(val_items),
+        }
+        print(
+            f"[缓存] mode=disk | source=image_dir | 图像={len(train_items) + len(val_items)} 张 | "
+            "每轮按索引解码 PNG/JPG"
+        )
+        return FaceDataBundle(
+            class_names=class_names,
+            cache_mode="disk",
+            cache_info=cache_info,
+            train_items=train_items,
+            val_items=val_items,
+        )
+
+    # ram：不依赖 V2 打包文件，直接从现有目录一次性解码进常驻内存
+    all_items = train_items + val_items
+    images, labels = preload_image_files(all_items)
+    n_train = len(train_items)
+    train_indices = np.arange(n_train, dtype=np.int64)
+    val_indices = np.arange(n_train, len(all_items), dtype=np.int64)
+    cache_info = {
+        "cache_mode": "ram",
+        "source": "image_dir_preloaded",
+        "image_count": len(all_items),
+        "train_images": len(train_items),
+        "val_images": len(val_items),
+        "image_array_mb": round(images.nbytes / 1024**2, 2),
+    }
+    print(
+        f"[缓存] mode=ram | source=image_dir | 图像={len(all_items)} 张 | "
+        f"常驻={images.nbytes / 1024**2:.1f} MiB"
+    )
+    return FaceDataBundle(
+        class_names=class_names,
+        cache_mode="ram",
+        cache_info=cache_info,
+        images=images,
+        labels=labels,
+        train_indices=train_indices,
+        val_indices=val_indices,
+    )
 
 
 class SubCenterAdaFaceHead(nn.Module):
@@ -733,20 +1343,20 @@ def build_optimizer_and_scheduler(
 
 
 def make_train_loader(
-    train_items: list[tuple[Path, int]],
+    data_bundle: FaceDataBundle,
     augmentor: FaceTrainAugmentor,
     data_cfg: dict[str, Any],
     batch_size: int,
     seed: int,
     num_workers: int,
-) -> tuple[DataLoader, PKClassSampler | None]:
-    """按配置构建 random 或 PK 均衡采样训练 DataLoader。"""
-    train_ds = FaceDataset(train_items, augmentor=augmentor)
+) -> tuple[DataLoader, PKClassSampler | SqrtClassSampler | None]:
+    """按配置构建 random / sqrt / pk 训练 DataLoader（兼容 disk/ram/mmap 缓存）。"""
+    train_ds = data_bundle.make_train_dataset(augmentor=augmentor)
     sampler_type = str(data_cfg.get("sampler", "random")).lower()
     if sampler_type == "pk":
         pk_p = int(data_cfg.get("pk_p", 32))
         pk_k = int(data_cfg.get("pk_k", 4))
-        labels = [lbl for _, lbl in train_items]
+        labels = data_bundle.train_labels()
         pk_sampler = PKClassSampler(labels, p_classes=pk_p, k_samples=pk_k, seed=seed)
         loader = DataLoader(
             train_ds,
@@ -758,6 +1368,20 @@ def make_train_loader(
             persistent_workers=(num_workers > 0),
         )
         return loader, pk_sampler
+    if sampler_type == "sqrt":
+        sqrt_power = float(data_cfg.get("sqrt_power", 0.5))
+        labels = data_bundle.train_labels()
+        sqrt_sampler = SqrtClassSampler(labels, power=sqrt_power, seed=seed)
+        loader = DataLoader(
+            train_ds,
+            batch_size=min(batch_size, max(8, len(train_ds))),
+            sampler=sqrt_sampler,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+            drop_last=len(train_ds) > batch_size,
+            persistent_workers=(num_workers > 0),
+        )
+        return loader, sqrt_sampler
 
     loader = DataLoader(
         train_ds,
@@ -780,6 +1404,16 @@ def main() -> int:
     parser.add_argument("--log-csv", type=str, default="", help="可选：写入训练摘要 CSV 路径")
     parser.add_argument("--smoke-classes", type=int, default=0, help=">0 时仅取前 N 位老师做冒烟验证")
     parser.add_argument("--max-epochs", type=int, default=0, help=">0 时覆盖 YAML 总 epoch 数")
+    parser.add_argument(
+        "--cache-mode",
+        type=str,
+        choices=CACHE_MODES,
+        default="",
+        help="覆盖 data.cache_mode：disk 逐图读取 / ram 常驻内存 / mmap 映射 .npy 打包",
+    )
+    parser.add_argument("--pack-dir", type=str, default="", help="覆盖 data.pack_dir（V2 .npy 打包目录）")
+    parser.add_argument("--batch-size", type=int, default=0, help=">0 时覆盖 train.batch_size（V2.0 吞吐对比用）")
+    parser.add_argument("--num-workers", type=int, default=-1, help=">=0 时覆盖 data.num_workers（单进程基准可设 0）")
     args = parser.parse_args()
 
     cfg_path = Path(args.config)
@@ -806,51 +1440,90 @@ def main() -> int:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = bool(train_cfg.get("amp", True)) and device.type == "cuda"
+    cache_mode = (args.cache_mode or str(data_cfg.get("cache_mode", "disk"))).strip().lower()
+    pack_dir_arg = args.pack_dir or str(data_cfg.get("pack_dir", "") or "")
+    pack_dir = Path(pack_dir_arg) if pack_dir_arg else None
+    batch_size = args.batch_size if args.batch_size > 0 else int(train_cfg.get("batch_size", 128))
+    cudnn_benchmark = bool(train_cfg.get("cudnn_benchmark", False)) and device.type == "cuda"
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = cudnn_benchmark
+    if device.type == "cuda" and batch_size >= 256:
+        gpu_total_mb = torch.cuda.get_device_properties(device).total_memory / 1024**2
+        allow_large_batch = bool(train_cfg.get("allow_low_vram_large_batch", False))
+        if gpu_total_mb < 20000 and not allow_large_batch:
+            raise SystemExit(
+                f"[显存保护] batch_size={batch_size} 在 {torch.cuda.get_device_name(device)} "
+                f"({gpu_total_mb:.0f} MiB) 上预计会超出可用显存并发生抖动；"
+                "V2.0 的 bs=256 基准请在 Colab L4（24GB）上跑。"
+                "确需强行尝试时在 YAML train 中设置 allow_low_vram_large_batch: true。"
+            )
     print("=" * 72)
-    print(f"[启动] 实验={exp_id} ({round_name}) | 设备={device} | AMP={use_amp}")
+    print(
+        f"[启动] 实验={exp_id} ({round_name}) | 设备={device} | AMP={use_amp} | "
+        f"cache_mode={cache_mode} | bs={batch_size} | cudnn.benchmark={cudnn_benchmark}"
+    )
     print(f"[配置] {cfg_path.resolve()}")
     print(f"[数据] {data_dir.resolve()} | 底模={pretrained_path.resolve()}")
+    if pack_dir is not None:
+        print(f"[打包] {pack_dir.resolve()}")
 
-    class_names, train_items, val_items = scan_and_split_dataset(
+    data_bundle = build_face_data(
         data_dir=data_dir,
-        val_ratio=float(data_cfg.get("val_ratio", 0.10)),
-        min_imgs_for_val=int(data_cfg.get("min_imgs_for_val", 5)),
-        seed=seed,
+        data_cfg=data_cfg,
+        cache_mode=cache_mode,
+        pack_dir=pack_dir,
         smoke_classes=args.smoke_classes,
+        seed=seed,
     )
+    class_names = data_bundle.class_names
     num_classes = len(class_names)
 
-    num_workers = int(data_cfg.get("num_workers", 4))
+    num_workers = int(data_cfg.get("num_workers", 4)) if args.num_workers < 0 else int(args.num_workers)
+    if data_bundle.cache_mode == "ram" and sys.platform in ("win32", "darwin") and num_workers > 0:
+        print(
+            "[缓存] 检测到 Windows/macOS：RAM 常驻数组跨进程会被整块复制，"
+            "自动将 num_workers 置 0（进程内完成数据增强）"
+        )
+        num_workers = 0
     if args.smoke_classes > 0 and sys.platform == "win32":
         num_workers = min(num_workers, 2)
-    batch_size = int(train_cfg.get("batch_size", 128))
+    data_bundle.cache_info["num_workers"] = num_workers
+    data_bundle.cache_info["pin_memory"] = bool(torch.cuda.is_available())
+    data_bundle.cache_info["persistent_workers"] = bool(num_workers > 0)
+    print(
+        f"[加载器] num_workers={num_workers} | pin_memory={torch.cuda.is_available()} | "
+        f"persistent_workers={num_workers > 0} | train={data_bundle.train_size} | val={data_bundle.val_size}"
+    )
     eval_batch_size = min(256, max(32, batch_size))
 
     augmentor = FaceTrainAugmentor(level=str(aug_cfg.get("level", "medium")))
     train_loader, pk_sampler = make_train_loader(
-        train_items, augmentor, data_cfg, batch_size=batch_size, seed=seed, num_workers=num_workers
+        data_bundle, augmentor, data_cfg, batch_size=batch_size, seed=seed, num_workers=num_workers
     )
     train_eval_loader = DataLoader(
-        FaceDataset(train_items, augmentor=None),
+        data_bundle.make_train_dataset(augmentor=None),
         batch_size=eval_batch_size,
         shuffle=False,
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
+        persistent_workers=(num_workers > 0),
     )
     val_hard_seed = int(data_cfg.get("val_hard_seed", 2026))
     val_loader = DataLoader(
-        FaceDataset(val_items, augmentor=None),
+        data_bundle.make_val_dataset(augmentor=None),
         batch_size=eval_batch_size,
         shuffle=False,
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
+        persistent_workers=(num_workers > 0),
     )
     val_hard_loader = DataLoader(
-        FaceDataset(val_items, augmentor=DeterministicHardValAugmentor(seed=val_hard_seed)),
+        data_bundle.make_val_dataset(augmentor=DeterministicHardValAugmentor(seed=val_hard_seed)),
         batch_size=eval_batch_size,
         shuffle=False,
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
+        persistent_workers=(num_workers > 0),
     )
 
     arch = str(model_cfg.get("arch", "ir101"))
@@ -877,6 +1550,19 @@ def main() -> int:
     grad_clip = float(train_cfg.get("grad_clip", 5.0))
     patience = int(train_cfg.get("early_stop_patience", 5))
     min_unfreeze_epochs = int(train_cfg.get("min_unfreeze_epochs", 5))
+
+    steps_per_epoch = len(train_loader)
+    total_steps = steps_per_epoch * total_epochs
+    steps_multiplier = total_steps / V1_R5_TOTAL_STEPS if V1_R5_TOTAL_STEPS > 0 else 0.0
+    print(
+        f"[步数] batch_size={batch_size} | steps_per_epoch={steps_per_epoch} | "
+        f"epochs={total_epochs} | total_steps={total_steps} | "
+        f"V1 R5={V1_R5_TOTAL_STEPS} steps ({steps_multiplier:.2f}x)"
+    )
+    print(
+        f"[调度] warmup_head_epochs={warmup_epochs} | unfreeze_stage={target_stage} | "
+        f"early_stop_patience={patience} | min_unfreeze_epochs={min_unfreeze_epochs}"
+    )
 
     t_start = time.perf_counter()
     # Epoch 0：仅测未微调预训练底模的双轨内部基线（绝不再占位写入 _best.pt！）
@@ -927,6 +1613,9 @@ def main() -> int:
     scheduler: torch.optim.lr_scheduler.CosineAnnealingLR | None = None
     frozen_modules: list[nn.Module] = []
     trainable_params: list[nn.Parameter] = []
+    if device.type == "cuda":
+        # 记录训练期（不含 Epoch 0 预训练基准）的峰值显存，供 V2.0 吞吐报告使用
+        torch.cuda.reset_peak_memory_stats(device)
 
     for epoch in range(1, total_epochs + 1):
         desired_stage = "head_only" if epoch <= warmup_epochs else target_stage
@@ -974,6 +1663,7 @@ def main() -> int:
 
         running_loss = 0.0
         steps = 0
+        seen_images = 0
         ep_t0 = time.perf_counter()
 
         for imgs, labels in train_loader:
@@ -1006,9 +1696,22 @@ def main() -> int:
 
             running_loss += float(loss.detach().item())
             steps += 1
+            seen_images += int(imgs.shape[0])
+            if epoch == 1 and steps in (1, 10):
+                dt_now = max(1e-6, time.perf_counter() - ep_t0)
+                vram_now = torch.cuda.memory_allocated(device) / 1024**2 if device.type == "cuda" else 0.0
+                print(
+                    f"  [Batch 0 吞吐自检] step={steps:02d}/{len(train_loader)} | "
+                    f"loss={float(loss.detach().item()):.4f} | "
+                    f"累计={dt_now:.2f}s ({seen_images / dt_now:.0f} img/s) | "
+                    f"显存={vram_now:.0f} MiB",
+                    flush=True,
+                )
 
         scheduler.step()
+        train_sec = time.perf_counter() - ep_t0
         avg_loss = running_loss / max(1, steps)
+        eval_t0 = time.perf_counter()
         metrics = evaluate_internal_retrieval(
             backbone,
             train_eval_loader,
@@ -1018,7 +1721,9 @@ def main() -> int:
             use_amp,
             val_hard_loader=val_hard_loader,
         )
-        ep_sec = time.perf_counter() - ep_t0
+        eval_sec = time.perf_counter() - eval_t0
+        ep_sec = train_sec + eval_sec
+        train_img_per_s = seen_images / train_sec if train_sec > 0 else 0.0
         cur_lrs = [pg["lr"] for pg in optimizer.param_groups]
         lr_str = "/".join(f"{lr:.2e}" for lr in cur_lrs)
 
@@ -1064,12 +1769,15 @@ def main() -> int:
         print(
             f"[Epoch {epoch:02d}/{total_epochs:02d}] stage={current_stage:9s} | loss={avg_loss:.4f} | "
             f"clean={metrics['clean_top1']:.2f}% | hard={metrics['hard_top1']:.2f}% (gap={metrics['hard_gap']:.4f}) | "
-            f"score={metrics['select_score']:.4f} | lr={lr_str} | {ep_sec:.1f}s{mark}"
+            f"score={metrics['select_score']:.4f} | lr={lr_str} | "
+            f"train={train_sec:.1f}s ({train_img_per_s:.0f} img/s) | eval={eval_sec:.1f}s | total={ep_sec:.1f}s{mark}"
         )
         history.append(
             {
                 "epoch": epoch,
                 "stage": current_stage,
+                "steps": steps,
+                "seen_images": seen_images,
                 "loss": round(avg_loss, 5),
                 "val_top1": metrics["clean_top1"],
                 "val_top5": metrics["clean_top5"],
@@ -1079,6 +1787,9 @@ def main() -> int:
                 "hard_gap": metrics["hard_gap"],
                 "select_score": metrics["select_score"],
                 "lrs": [round(lr, 8) for lr in cur_lrs],
+                "train_sec": round(train_sec, 2),
+                "eval_sec": round(eval_sec, 2),
+                "train_img_per_s": round(train_img_per_s, 2),
                 "sec": round(ep_sec, 1),
             }
         )
@@ -1129,14 +1840,43 @@ def main() -> int:
         )
 
     elapsed_sec = round(time.perf_counter() - t_start, 1)
+    train_entries = [entry for entry in history if entry.get("train_sec") is not None]
+    total_train_images = sum(int(entry.get("seen_images", 0)) for entry in train_entries)
+    total_train_sec = sum(float(entry.get("train_sec", 0.0)) for entry in train_entries)
+    avg_train_img_per_s = total_train_images / total_train_sec if total_train_sec > 0 else 0.0
+    if device.type == "cuda":
+        peak_vram_allocated_mb = round(torch.cuda.max_memory_allocated(device) / 1024**2, 1)
+        peak_vram_reserved_mb = round(torch.cuda.max_memory_reserved(device) / 1024**2, 1)
+        gpu_name = str(torch.cuda.get_device_name(device))
+        gpu_total_mb = round(torch.cuda.get_device_properties(device).total_memory / 1024**2, 1)
+    else:
+        peak_vram_allocated_mb = 0.0
+        peak_vram_reserved_mb = 0.0
+        gpu_name = "cpu"
+        gpu_total_mb = 0.0
+
     hist_path = output_dir / f"{exp_id}_history.json"
     hist_payload = {
         "exp_id": exp_id,
         "round": round_name,
         "config": cfg,
         "num_classes": num_classes,
-        "num_train": len(train_items),
-        "num_val": len(val_items),
+        "num_train": data_bundle.train_size,
+        "num_val": data_bundle.val_size,
+        "cache_mode": data_bundle.cache_mode,
+        "cache_info": data_bundle.cache_info,
+        "steps_per_epoch": steps_per_epoch,
+        "total_steps": total_steps,
+        "v1_r5_steps": V1_R5_TOTAL_STEPS,
+        "steps_multiplier": round(steps_multiplier, 3),
+        "batch_size": batch_size,
+        "cudnn_benchmark": cudnn_benchmark,
+        "device": str(device),
+        "gpu_name": gpu_name,
+        "gpu_total_mb": gpu_total_mb,
+        "peak_vram_allocated_mb": peak_vram_allocated_mb,
+        "peak_vram_reserved_mb": peak_vram_reserved_mb,
+        "avg_train_img_per_s": round(avg_train_img_per_s, 2),
         "epoch0_val_top1": e0["clean_top1"],
         "epoch0_hard_top1": e0["hard_top1"],
         "epoch0_hard_gap": e0["hard_gap"],
@@ -1179,12 +1919,18 @@ def main() -> int:
                 "best_hard_gap": f"{best_hard_gap:.4f}",
                 "best_select_score": f"{best_score:.4f}",
                 "num_classes": num_classes,
-                "num_train": len(train_items),
-                "num_val": len(val_items),
+                "num_train": data_bundle.train_size,
+                "num_val": data_bundle.val_size,
                 "elapsed_sec": elapsed_sec,
                 "ckpt_path": str(best_ckpt_path),
                 "last_ckpt_path": str(last_ckpt_path),
                 "timestamp": now_str,
+                "cache_mode": data_bundle.cache_mode,
+                "steps_per_epoch": steps_per_epoch,
+                "total_steps": total_steps,
+                "avg_train_img_per_s": f"{avg_train_img_per_s:.2f}",
+                "peak_vram_allocated_mb": peak_vram_allocated_mb,
+                "cudnn_benchmark": cudnn_benchmark,
             },
         )
 
@@ -1195,6 +1941,11 @@ def main() -> int:
         f"hard Top-1={best_hard_top1:.2f}% (E0={e0['hard_top1']:.2f}%) | "
         f"hard_gap={best_hard_gap:.4f} (E0={e0['hard_gap']:.4f}) | "
         f"score={best_score:.4f} | 耗时={elapsed_sec:.1f}s"
+    )
+    print(
+        f"[吞吐] cache={data_bundle.cache_mode} | bs={batch_size} | "
+        f"train_img/s={avg_train_img_per_s:.0f} | peak_vram={peak_vram_allocated_mb:.0f} MiB "
+        f"(reserved={peak_vram_reserved_mb:.0f} MiB) | total_steps={total_steps}"
     )
     print(f"[最优权重] {best_ckpt_path}")
     print(f"[末轮权重] {last_ckpt_path}")

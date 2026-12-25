@@ -1,0 +1,23 @@
+{
+  "check": "V2.0 disk/ram/mmap cache consistency",
+  "timestamp": "2026-12-21T22:20:13+08:00",
+  "data_dir": "D:\\deepseek projects\\261218 Kagami4Actress\\data\\raw_faces_clean",
+  "pack_dir": "临时验证用 .npy 包（仅本机，未纳入仓库）",
+  "classes": 541,
+  "images": 23794,
+  "train_images": 21420,
+  "val_images": 2374,
+  "clean_checked": 64,
+  "hard_checked": 64,
+  "clean_max_abs_diff": 0.0,
+  "hard_max_abs_diff": 0.0,
+  "feature_consistency": {
+    "checked": 64,
+    "device": "cuda",
+    "min_cosine_disk_vs_ram": 0.99999988,
+    "min_cosine_disk_vs_mmap": 0.99999988,
+    "max_abs_diff": 0.0
+  },
+  "errors": [],
+  "passed": true
+}
