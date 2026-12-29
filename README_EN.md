@@ -114,5 +114,5 @@ On the first run with unaligned images, `InsightFace` automatically downloads `b
 ## License & Disclaimer
 
 - Original code, configs, and documentation are released under the **[MIT License](LICENSE)**.
-- Third-party pretrained weights (`InsightFace buffalo_l / antelopev2`, `AdaFace WebFace12M`) and `PySide6-Essentials` (Qt 6) follow their respective upstream licenses and are **not redistributed** under this MIT license.
+- Third-party pretrained weights (`InsightFace buffalo_l / antelopev2`, `AdaFace WebFace12M`) and `PySide6-Essentials` (Qt 6) follow their respective upstream licenses and are **not redistributed** under this MIT license; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for details.
 - For personal learning, computer vision fine-grained retrieval research, and lawful offline organization only. Do not use this project to infringe upon anyone's portrait rights or privacy.

@@ -274,5 +274,5 @@ models/
 ## 许可与合规声明
 
 - 本仓库原创代码、训练配置与文档采用 **[MIT License](LICENSE)** 开源。
-- 第三方预训练权重（InsightFace `buffalo_l` / `antelopev2`、AdaFace WebFace12M）及 `PySide6-Essentials` (Qt 6) 各自遵循其上游许可协议，**不随本仓库 MIT 协议再分发**。
+- 第三方预训练权重（InsightFace `buffalo_l` / `antelopev2`、AdaFace WebFace12M）及 `PySide6-Essentials` (Qt 6) 各自遵循其上游许可协议，**不随本仓库 MIT 协议再分发**，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 - 本项目仅用于个人学习、计算机视觉细粒度检索研究与合法离线整理场景，请勿用于任何侵犯他人肖像权或隐私权的用途。

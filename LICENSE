@@ -19,18 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
---------------------------------------------------------------------------------
-THIRD-PARTY MODEL & DEPENDENCY NOTICE
-
-This license applies only to the original source code, training scripts,
-experiment configurations, and documentation in this repository.
-
-Pretrained base models and third-party libraries referenced by this project
-are NOT redistributed under this MIT License and remain governed by their
-respective upstream licenses:
-  - InsightFace (SCRFD / buffalo_l / antelopev2): non-commercial research use
-    only unless separately licensed by the authors.
-  - AdaFace (IR-101 WebFace12M): subject to the original AdaFace repository
-    license and WebFace12M dataset terms.
-  - PySide6-Essentials (Qt 6): LGPLv3 / GPLv3 / commercial dual license.
